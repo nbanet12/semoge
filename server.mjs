@@ -15,7 +15,8 @@ const DIST = path.join(ROOT, "dist");
 const JSON_FILE = process.env.RELAY_RANKINGS_FILE
   ? path.resolve(process.env.RELAY_RANKINGS_FILE)
   : path.join(DIST, "relay-rankings.json");
-const BASE = "/all_games_kkodle";
+/** Vite base 와 맞춤. 서브경로 배포 시 예: APP_BASE=/all_games_kkodle */
+const BASE = process.env.APP_BASE ?? "";
 const PORT = Number(process.env.PORT) || 4173;
 
 function isEntry(x) {
@@ -55,8 +56,14 @@ async function writeRankings(entries) {
 
 async function serveStatic(req, res, pathname) {
   let rel = pathname;
-  if (rel.startsWith(BASE)) rel = rel.slice(BASE.length) || "/";
-  if (rel === "/") rel = "/index.html";
+  if (BASE && BASE !== "/") {
+    if (!rel.startsWith(BASE)) {
+      rel = "/index.html";
+    } else {
+      rel = rel.slice(BASE.length) || "/";
+    }
+  }
+  if (rel === "/" || rel === "") rel = "/index.html";
   const filePath = path.join(DIST, rel.replace(/^\//, ""));
   try {
     const data = await fs.readFile(filePath);
@@ -138,7 +145,10 @@ const server = http.createServer(async (req, res) => {
 });
 
 server.listen(PORT, () => {
+  const root = BASE || "/";
+  const apiPrefix = root === "/" ? "" : root;
+  const api = `${apiPrefix}/api/relay-rankings`.replace(/\/+/g, "/") || "/api/relay-rankings";
   console.log(
-    `http://localhost:${PORT}${BASE}/  (relay API: ${BASE}/api/relay-rankings)`,
+    `http://localhost:${PORT}${root === "/" ? "/" : root + "/"}  (relay API: ${api})`,
   );
 });

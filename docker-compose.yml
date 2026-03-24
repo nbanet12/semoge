@@ -1,7 +1,7 @@
 # 로컬/서버에서 컨테이너 실행 예시
 #   docker compose up --build -d
 #
-# 앱 URL: http://localhost:4173/all_games_kkodle/
+# 앱 URL: http://localhost:4173/
 # 랭킹 JSON은 볼륨에 유지됩니다.
 
 services:
