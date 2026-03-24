@@ -75,6 +75,11 @@ async function serveStatic(req, res, pathname) {
       ".json": "application/json; charset=utf-8",
       ".svg": "image/svg+xml",
       ".ico": "image/x-icon",
+      ".png": "image/png",
+      ".jpg": "image/jpeg",
+      ".jpeg": "image/jpeg",
+      ".webp": "image/webp",
+      ".gif": "image/gif",
     };
     res.setHeader(
       "Content-Type",
