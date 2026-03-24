@@ -1,25 +1,40 @@
 #!/usr/bin/env python3
 """
-allowed_words.json 중 '게임 규칙으로 정확히 6자모'인 두 음절 단어만 골라 answer_words.json 으로 저장합니다.
-로직은 src/game/jamoGameExpand.ts 와 동일해야 합니다.
+allowed_words.json → answer_words.json
+
+게임 로직은 src/game/jamoGameExpand.ts (wordToGameJamoSequence / isSixJamoWord) 와 동일해야 합니다.
+
+정답 후보 조건:
+  - NFC 정규화 후, 완성형 한글 음절 정확히 2개 (정규식으로 선별)
+  - 위 음절을 초·중·종을 키보드 규칙으로 펼쳤을 때 자모 개수가 정확히 6개
+  - 펼친 자모가 모두 src/game/keyboard.ts 의 ALLOWED_JAMO 에 속함
+
+초성 ㅇ은 키보드 ㅇ 한 번(1타). 예: "연장" → ㅇ·ㅕ·ㄴ·ㅈ·ㅏ·ㅇ = 6타.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
+import unicodedata
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+
+# 완성형 한글 음절(U+AC00–U+D7A3)만, 정확히 2글자. 공백·숫자·영문·자모 단독 등 제외
+RE_EXACT_TWO_SYLLABLES = re.compile(r"^[\uAC00-\uD7A3]{2}$")
 
 CHO = list("ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎ")
 JUNG = list("ㅏㅐㅑㅒㅓㅔㅕㅖㅗㅘㅙㅚㅛㅜㅝㅞㅟㅠㅡㅢㅣ")
 JONG = list("ㄱㄲㄳㄴㄵㄶㄷㄹㄺㄻㄼㄽㄾㄿㅀㅁㅂㅄㅅㅆㅇㅈㅊㅋㅌㅍㅎ")
 
+# src/game/keyboard.ts KEYBOARD_ORDER 와 동일
 ALLOWED = set(
     "ㅂㅈㄷㄱㅅㅛㅕㅑㅁㄴㅇㄹㅎㅗㅓㅏㅣㅋㅌㅊㅍㅠㅜㅡ"
 )
+assert len(ALLOWED) == 24
 
 JUNG_EXPAND: list[list[str]] = [
     ["ㅏ"],
@@ -69,12 +84,15 @@ def expand_cho(cho: str) -> list[str]:
     if cho == "ㅆ":
         return ["ㅅ", "ㅅ"]
     if cho == "ㅇ":
-        return []
+        return ["ㅇ"]
     return [cho]
 
 
 def expand_jung(jung: str) -> list[str]:
-    i = JUNG.index(jung)
+    try:
+        i = JUNG.index(jung)
+    except ValueError:
+        return []
     return list(JUNG_EXPAND[i])
 
 
@@ -100,9 +118,10 @@ def expand_jong(jong: str) -> list[str]:
 
 
 def word_to_game_jamo(word: str) -> list[str] | None:
-    chars = [c for c in word if len(c) == 1 and "\uac00" <= c <= "\ud7a3"]
-    if len(chars) != 2:
+    """jamoGameExpand.wordToGameJamoSequence 와 동일."""
+    if not RE_EXACT_TWO_SYLLABLES.fullmatch(word):
         return None
+    chars = list(word)
     out: list[str] = []
     for ch in chars:
         d = decompose_syllable(ch)
@@ -122,19 +141,30 @@ def is_six_jamo_word(word: str) -> bool:
     return seq is not None and len(seq) == 6
 
 
+def normalize_entry(raw: str) -> str | None:
+    s = unicodedata.normalize("NFC", raw.strip())
+    if not s or not RE_EXACT_TWO_SYLLABLES.fullmatch(s):
+        return None
+    return s
+
+
 def main() -> int:
-    p = argparse.ArgumentParser()
+    p = argparse.ArgumentParser(
+        description="allowed_words.json 에서 6자모 두 음절 단어만 골라 answer_words.json 생성",
+    )
     p.add_argument(
         "-i",
         "--input",
         type=Path,
         default=ROOT / "data" / "allowed_words.json",
+        help="허용 단어 JSON 배열",
     )
     p.add_argument(
         "-o",
         "--output",
         type=Path,
         default=ROOT / "src" / "data" / "answer_words.json",
+        help="정답 단어 JSON 배열",
     )
     args = p.parse_args()
     if not args.input.is_file():
@@ -144,13 +174,22 @@ def main() -> int:
     if not isinstance(data, list):
         print("입력은 JSON 배열이어야 합니다.", file=sys.stderr)
         return 1
-    out = sorted({w for w in data if isinstance(w, str) and is_six_jamo_word(w)})
+    out: set[str] = set()
+    for w in data:
+        if not isinstance(w, str):
+            continue
+        key = normalize_entry(w)
+        if key is None:
+            continue
+        if is_six_jamo_word(key):
+            out.add(key)
+    sorted_out = sorted(out)
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(
-        json.dumps(out, ensure_ascii=False, indent=2) + "\n",
+        json.dumps(sorted_out, ensure_ascii=False, indent=2) + "\n",
         encoding="utf-8",
     )
-    print(f"입력 {len(data)}개 → 6자모 가능 {len(out)}개 → {args.output}")
+    print(f"입력 {len(data)}개 → 6자모 가능 {len(sorted_out)}개 → {args.output}")
     return 0
 
 

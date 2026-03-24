@@ -24,7 +24,7 @@ function decomposeSyllable(ch: string): [string, string, string] | null {
   return [CHO[cho]!, JUNG[jung]!, jongJamo];
 }
 
-/** 초성 → 게임 키 입력 시퀀스 (된소리는 2타, 선행 ㅇ은 0타) */
+/** 초성 → 게임 키 입력 시퀀스 (된소리는 2타, ㅇ도 1타) */
 function expandChoseong(cho: string): string[] {
   switch (cho) {
     case "ㄲ":
@@ -38,7 +38,7 @@ function expandChoseong(cho: string): string[] {
     case "ㅆ":
       return ["ㅅ", "ㅅ"];
     case "ㅇ":
-      return [];
+      return ["ㅇ"];
     default:
       return [cho];
   }

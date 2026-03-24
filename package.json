@@ -7,7 +7,8 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "preview": "vite preview",
-    "start": "node server.mjs"
+    "start": "node server.mjs",
+    "generate:answer-words": "python3 scripts/build_answer_words.py"
   },
   "dependencies": {
     "react": "^19.0.0",
