@@ -1,0 +1,20 @@
+:root {
+  font-family: "Pretendard", "Apple SD Gothic Neo", system-ui, sans-serif;
+  line-height: 1.5;
+  font-weight: 500;
+  color: #1a1a1b;
+  background-color: #fafafa;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+}
+
+#root {
+  min-height: 100vh;
+}

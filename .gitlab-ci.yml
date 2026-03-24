@@ -1,0 +1,30 @@
+# GitLab Container Registry 사용 (프로젝트: 설정 → CI/CD → Container Registry)
+# self-hosted: CI_REGISTRY 등 변수는 GitLab이 자동 주입합니다.
+#
+# Runner: Docker executor + docker-in-docker 또는 docker socket 마운트 필요
+#   dind 사용 시 프로젝트 변수: DOCKER_TLS_CERTDIR=""
+#   또는 Runner에 privileged: true (dind 서비스용)
+
+stages:
+  - build
+
+variables:
+  DOCKER_TLS_CERTDIR: ""
+  IMAGE_TAG: $CI_REGISTRY_IMAGE:$CI_COMMIT_SHORT_SHA
+
+build-image:
+  stage: build
+  image: docker:24-cli
+  services:
+    - name: docker:24-dind
+      command: ["--tls=false"]
+  before_script:
+    - docker info
+  script:
+    - docker build -t $IMAGE_TAG -t $CI_REGISTRY_IMAGE:latest .
+    - docker login -u $CI_REGISTRY_USER -p $CI_REGISTRY_PASSWORD $CI_REGISTRY
+    - docker push $IMAGE_TAG
+    - docker push $CI_REGISTRY_IMAGE:latest
+  rules:
+    - if: $CI_COMMIT_BRANCH == "main"
+    - if: $CI_COMMIT_BRANCH == "master"

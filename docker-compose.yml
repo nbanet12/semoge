@@ -1,0 +1,19 @@
+# 로컬/서버에서 컨테이너 실행 예시
+#   docker compose up --build -d
+#
+# 앱 URL: http://localhost:4173/all_games_kkodle/
+# 랭킹 JSON은 볼륨에 유지됩니다.
+
+services:
+  kkodle:
+    build: .
+    ports:
+      - "4173:4173"
+    environment:
+      PORT: "4173"
+      RELAY_RANKINGS_FILE: /data/relay-rankings.json
+    volumes:
+      - relay-rankings-data:/data
+
+volumes:
+  relay-rankings-data:

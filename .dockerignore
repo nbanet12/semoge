@@ -1,0 +1,17 @@
+node_modules
+dist
+.git
+.gitignore
+*.md
+.env
+.env.*
+!.env.example
+.DS_Store
+coverage
+venv
+.cursor
+*.log
+npm-debug.log*
+scripts
+data
+docs
