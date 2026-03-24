@@ -144,11 +144,11 @@ const server = http.createServer(async (req, res) => {
   await serveStatic(req, res, pathname);
 });
 
-server.listen(PORT, () => {
+server.listen(PORT, "0.0.0.0", () => {
   const root = BASE || "/";
   const apiPrefix = root === "/" ? "" : root;
   const api = `${apiPrefix}/api/relay-rankings`.replace(/\/+/g, "/") || "/api/relay-rankings";
   console.log(
-    `http://localhost:${PORT}${root === "/" ? "/" : root + "/"}  (relay API: ${api})`,
+    `listening on 0.0.0.0:${PORT}  (relay API: ${api})`,
   );
 });
