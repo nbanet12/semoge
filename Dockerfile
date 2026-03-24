@@ -1,9 +1,9 @@
-# 빌드
+# 빌드 (package-lock.json 없으면 npm install 로 해결 — 있으면 커밋 권장)
 FROM node:20-alpine AS builder
 WORKDIR /app
 
-COPY package.json package-lock.json ./
-RUN npm ci
+COPY package.json ./
+RUN npm install
 
 COPY . .
 RUN npm run build
@@ -20,6 +20,4 @@ COPY server.mjs ./
 
 EXPOSE 4173
 
-# 랭킹 파일 영구 저장 예:
-#   -e RELAY_RANKINGS_FILE=/data/relay-rankings.json -v kkodle-data:/data
 CMD ["node", "server.mjs"]
