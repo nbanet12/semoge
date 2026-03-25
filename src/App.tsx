@@ -16,9 +16,14 @@ import {
 import { jamoFromKeyEvent, keyboardRows } from "./game/keyboard";
 import { mergeKeyStates } from "./game/keyboardHints";
 import {
+  issueNewPlayerId,
+  loadPlayerId,
+  loadStoredDisplayName,
+  savePlayerProfile,
+} from "./game/playerProfile";
+import {
   fetchRankings,
-  qualifiesForTop10,
-  submitRanking,
+  submitRelayProgress,
   type RankingEntry,
 } from "./game/relayRankings";
 import {
@@ -76,6 +81,17 @@ export default function App() {
     () => initialSession?.relayRound ?? 1,
   );
   const [rankings, setRankings] = useState<RankingEntry[]>([]);
+  const [playerId, setPlayerId] = useState<string | null>(() => loadPlayerId());
+  const [displayName, setDisplayName] = useState(() =>
+    loadStoredDisplayName(),
+  );
+  /** 최초 진입 시 이름·id 없음 / 패배 후 다시시작 시 */
+  const [profileModal, setProfileModal] = useState<"gate" | "restart" | null>(
+    () => (loadPlayerId() ? null : "gate"),
+  );
+  const [profileNameDraft, setProfileNameDraft] = useState(() =>
+    loadStoredDisplayName(),
+  );
 
   const answerJamo = useMemo(
     () => [...jamoForWord(answerWord)],
@@ -105,22 +121,17 @@ export default function App() {
   const [rankModalOpen, setRankModalOpen] = useState(
     () => initialSession?.rankModalOpen ?? false,
   );
-  const [rankRegisterOpen, setRankRegisterOpen] = useState(
-    () => initialSession?.rankRegisterOpen ?? false,
-  );
-  const [rankRegisterStreak, setRankRegisterStreak] = useState(
-    () => initialSession?.rankRegisterStreak ?? 0,
-  );
-  const [rankRegisterName, setRankRegisterName] = useState(
-    () => initialSession?.rankRegisterName ?? "",
-  );
   const [copyToast, setCopyToast] = useState(false);
   const prevDraftLen = useRef(0);
   /** 패배 시 순위 1회만 반영 (복원 시 이미 처리된 패배면 true) */
   const lossRankRecorded = useRef(initialSession?.ended === "lose");
 
   const currentRow = committed.length;
-  const canType = ended === null && currentRow < ROWS;
+  const canType =
+    profileModal === null &&
+    playerId !== null &&
+    ended === null &&
+    currentRow < ROWS;
 
   const draftInvalid = useMemo(
     () =>
@@ -200,19 +211,8 @@ export default function App() {
     }
     if (lossRankRecorded.current) return;
     lossRankRecorded.current = true;
-    const streak = Math.max(0, relayRound - 1);
     setLoseModalOpen(true);
-    if (streak >= 1) {
-      void fetchRankings().then((r) => {
-        setRankings(r);
-        if (qualifiesForTop10(streak, r)) {
-          setRankRegisterStreak(streak);
-          setRankRegisterName("");
-          setRankRegisterOpen(true);
-        }
-      });
-    }
-  }, [ended, relayRound]);
+  }, [ended]);
 
   useEffect(() => {
     void fetchRankings().then(setRankings);
@@ -230,9 +230,9 @@ export default function App() {
       winModalOpen,
       loseModalOpen,
       rankModalOpen,
-      rankRegisterOpen,
-      rankRegisterStreak,
-      rankRegisterName,
+      rankRegisterOpen: false,
+      rankRegisterStreak: 0,
+      rankRegisterName: "",
     };
     saveRelaySession(session);
   }, [
@@ -245,9 +245,6 @@ export default function App() {
     winModalOpen,
     loseModalOpen,
     rankModalOpen,
-    rankRegisterOpen,
-    rankRegisterStreak,
-    rankRegisterName,
   ]);
 
   const resetBoard = useCallback(() => {
@@ -259,8 +256,6 @@ export default function App() {
     setWinModalOpen(false);
     setLoseModalOpen(false);
     setRankModalOpen(false);
-    setRankRegisterOpen(false);
-    setRankRegisterName("");
     setInputPulseCol(null);
   }, []);
 
@@ -271,6 +266,7 @@ export default function App() {
   }, [resetBoard]);
 
   const handleRestartRelay = useCallback(() => {
+    lossRankRecorded.current = false;
     setRelayRound(1);
     setAnswerWord(pickRandomAnswerWord());
     resetBoard();
@@ -288,11 +284,27 @@ export default function App() {
     if (states.every((s) => s === "correct")) {
       setEnded("win");
       setMessage("정답!");
+      if (playerId) {
+        void submitRelayProgress(
+          relayRound,
+          displayName.trim(),
+          playerId,
+        ).then(setRankings);
+      }
     } else if (committed.length + 1 >= ROWS) {
       setEnded("lose");
       setMessage(`기회 소진. 정답: ${answerWord}`);
     }
-  }, [canType, draft, committed.length, answerJamo, answerWord]);
+  }, [
+    canType,
+    draft,
+    committed.length,
+    answerJamo,
+    answerWord,
+    playerId,
+    displayName,
+    relayRound,
+  ]);
 
   const backspace = useCallback(() => {
     if (!canType) return;
@@ -313,6 +325,7 @@ export default function App() {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (profileModal !== null) return;
       if (ended) return;
       if (e.isComposing) return;
 
@@ -335,7 +348,7 @@ export default function App() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [addJamo, backspace, submit, ended]);
+  }, [addJamo, backspace, submit, ended, profileModal]);
 
   const kbdRows = useMemo(() => keyboardRows(), []);
 
@@ -369,15 +382,30 @@ export default function App() {
     setRankModalOpen(true);
   }, []);
 
-  const handleRankRegisterSubmit = useCallback(() => {
-    void submitRanking(rankRegisterStreak, rankRegisterName).then(setRankings);
-    setRankRegisterOpen(false);
-    setRankRegisterName("");
-  }, [rankRegisterStreak, rankRegisterName]);
+  const applyNewPlayerProfile = useCallback((id: string, name: string) => {
+    savePlayerProfile(id, name);
+    setPlayerId(id);
+    setDisplayName(name.trim().slice(0, 16));
+    setProfileModal(null);
+  }, []);
 
-  const handleRankRegisterSkip = useCallback(() => {
-    setRankRegisterOpen(false);
-    setRankRegisterName("");
+  const handleProfileGateConfirm = useCallback(() => {
+    // iOS: 키보드 포커스가 있으면 첫 탭이 키보드만 닫히는 경우 완화
+    (document.activeElement as HTMLElement | null)?.blur?.();
+    const id = issueNewPlayerId();
+    applyNewPlayerProfile(id, profileNameDraft);
+  }, [applyNewPlayerProfile, profileNameDraft]);
+
+  const handleProfileRestartConfirm = useCallback(() => {
+    (document.activeElement as HTMLElement | null)?.blur?.();
+    const id = issueNewPlayerId();
+    applyNewPlayerProfile(id, profileNameDraft);
+    handleRestartRelay();
+  }, [applyNewPlayerProfile, profileNameDraft, handleRestartRelay]);
+
+  const openRestartProfileModal = useCallback(() => {
+    setProfileNameDraft(loadStoredDisplayName());
+    setProfileModal("restart");
   }, []);
 
   return (
@@ -488,8 +516,11 @@ export default function App() {
       </div>
 
       <div className="kbd" aria-label="자모 키보드">
-        {kbdRows.map((line, ri) => (
-          <div key={ri} className="kbd-row">
+        {kbdRows.slice(0, 2).map((line, ri) => (
+          <div
+            key={ri}
+            className={ri === 1 ? "kbd-row kbd-row--fill" : "kbd-row"}
+          >
             {line.map((ch, ci) => {
               const hint = keyHints.get(ch);
               return (
@@ -511,22 +542,41 @@ export default function App() {
             })}
           </div>
         ))}
-        <div className="kbd-row">
+        <div className="kbd-row kbd-row--bottom">
           <button
             type="button"
             className="wide"
             disabled={!canType || draftInvalid}
             onClick={submit}
           >
-            확인
+            입력
           </button>
+          {kbdRows[2]!.map((ch, ci) => {
+            const hint = keyHints.get(ch);
+            return (
+              <button
+                key={`2-${ci}-${ch}`}
+                type="button"
+                className={[
+                  "kbd-key",
+                  hint ?? "",
+                ]
+                  .filter(Boolean)
+                  .join(" ")}
+                disabled={!canType}
+                onClick={() => addJamo(ch)}
+              >
+                {ch}
+              </button>
+            );
+          })}
           <button
             type="button"
             className="wide"
             disabled={!canType}
             onClick={backspace}
           >
-            지우기
+            삭제
           </button>
         </div>
       </div>
@@ -617,7 +667,7 @@ export default function App() {
               <button
                 type="button"
                 className="modal-btn modal-btn--next"
-                onClick={handleRestartRelay}
+                onClick={openRestartProfileModal}
               >
                 다시시작
               </button>
@@ -626,8 +676,8 @@ export default function App() {
         </div>
       )}
 
-      {/* 상위 10위 안: 이름 등록 (패배 모달 위 레이어) */}
-      {rankRegisterOpen && ended === "lose" && (
+      {/* 최초 진입: 이름·id / 패배 후 다시시작: 새 id + 닉 확인 */}
+      {profileModal === "gate" && (
         <div
           className="modal-backdrop modal-backdrop--blocking modal-backdrop--top"
           role="presentation"
@@ -636,42 +686,89 @@ export default function App() {
             className="modal modal--rank-register"
             role="dialog"
             aria-modal="true"
-            aria-labelledby="rank-register-title"
+            aria-labelledby="profile-gate-title"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="modal-header modal-header--center">
-              <h2 id="rank-register-title">랭킹 등록</h2>
+              <h2 id="profile-gate-title">시작하기</h2>
             </div>
             <p className="modal-relay-line modal-relay-line--register">
-              연속 {rankRegisterStreak}번째 릴레이까지 성공했어요.
+              랭킹에 쓰일 닉네임을 입력해 주세요. (비우면 익명)
             </p>
-            <label className="rank-register-label" htmlFor="rank-register-name">
+            <label className="rank-register-label" htmlFor="profile-gate-name">
               표시 이름
             </label>
             <input
-              id="rank-register-name"
+              id="profile-gate-name"
+              className="rank-register-input"
+              type="text"
+              maxLength={16}
+              autoComplete="nickname"
+              placeholder="닉네임"
+              value={profileNameDraft}
+              onChange={(e) => setProfileNameDraft(e.target.value)}
+            />
+            <div className="modal-actions modal-actions--register">
+              <button
+                type="button"
+                className="modal-btn modal-btn--next modal-btn--full"
+                onClick={handleProfileGateConfirm}
+              >
+                시작
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {profileModal === "restart" && (
+        <div
+          className="modal-backdrop modal-backdrop--blocking modal-backdrop--top"
+          role="presentation"
+        >
+          <div
+            className="modal modal--rank-register"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="profile-restart-title"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="modal-header modal-header--center">
+              <h2 id="profile-restart-title">다시 시작</h2>
+            </div>
+            <p className="modal-relay-line modal-relay-line--register">
+              새 런에 사용할 닉네임을 확인해 주세요.
+            </p>
+            <label
+              className="rank-register-label"
+              htmlFor="profile-restart-name"
+            >
+              표시 이름
+            </label>
+            <input
+              id="profile-restart-name"
               className="rank-register-input"
               type="text"
               maxLength={16}
               autoComplete="nickname"
               placeholder="닉네임 (비우면 익명)"
-              value={rankRegisterName}
-              onChange={(e) => setRankRegisterName(e.target.value)}
+              value={profileNameDraft}
+              onChange={(e) => setProfileNameDraft(e.target.value)}
             />
             <div className="modal-actions modal-actions--register">
               <button
                 type="button"
                 className="modal-btn modal-btn--copy"
-                onClick={handleRankRegisterSkip}
+                onClick={() => setProfileModal(null)}
               >
-                건너뛰기
+                취소
               </button>
               <button
                 type="button"
                 className="modal-btn modal-btn--next"
-                onClick={handleRankRegisterSubmit}
+                onClick={handleProfileRestartConfirm}
               >
-                등록
+                확인
               </button>
             </div>
           </div>
@@ -707,7 +804,10 @@ export default function App() {
                 <li className="rank-empty">아직 기록이 없어요.</li>
               ) : (
                 rankings.map((e, i) => (
-                  <li key={`${e.at}-${i}`} className="rank-item">
+                  <li
+                    key={`${e.id ?? "legacy"}-${e.at}-${i}`}
+                    className="rank-item"
+                  >
                     <span className="rank-num">{i + 1}</span>
                     <span className="rank-name">
                       {e.name?.trim() ? e.name.trim() : "—"}

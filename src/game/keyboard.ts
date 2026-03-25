@@ -1,8 +1,8 @@
 /**
  * 게임에서 쓰는 호환 자모 (된소리는 같은 자모 2회로 조합, 예: ㄲ = ㄱ+ㄱ)
- * 순서 = 화면 키보드 배열
+ * 배열 순서 = 화면 키보드 행 (3행째는 자모만; 입력/삭제는 App에서 붙임)
  */
-export const KEYBOARD_ORDER: readonly string[] = [
+export const KEYBOARD_ROW_1: readonly string[] = [
   "ㅂ",
   "ㅈ",
   "ㄷ",
@@ -11,6 +11,9 @@ export const KEYBOARD_ORDER: readonly string[] = [
   "ㅛ",
   "ㅕ",
   "ㅑ",
+];
+
+export const KEYBOARD_ROW_2: readonly string[] = [
   "ㅁ",
   "ㄴ",
   "ㅇ",
@@ -20,6 +23,9 @@ export const KEYBOARD_ORDER: readonly string[] = [
   "ㅓ",
   "ㅏ",
   "ㅣ",
+];
+
+export const KEYBOARD_ROW_3_JAMO: readonly string[] = [
   "ㅋ",
   "ㅌ",
   "ㅊ",
@@ -29,16 +35,21 @@ export const KEYBOARD_ORDER: readonly string[] = [
   "ㅡ",
 ];
 
+export const KEYBOARD_ORDER: readonly string[] = [
+  ...KEYBOARD_ROW_1,
+  ...KEYBOARD_ROW_2,
+  ...KEYBOARD_ROW_3_JAMO,
+];
+
 export const ALLOWED_JAMO = new Set<string>(KEYBOARD_ORDER);
 
-/** 한 줄에 8개씩 */
+/** 화면용: 1·2행 전체 + 3행 자모만 (입력/삭제 버튼 제외) */
 export function keyboardRows(): string[][] {
-  const rows: string[][] = [];
-  const line = 8;
-  for (let i = 0; i < KEYBOARD_ORDER.length; i += line) {
-    rows.push(KEYBOARD_ORDER.slice(i, i + line) as string[]);
-  }
-  return rows;
+  return [
+    [...KEYBOARD_ROW_1],
+    [...KEYBOARD_ROW_2],
+    [...KEYBOARD_ROW_3_JAMO],
+  ];
 }
 
 /**

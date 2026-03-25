@@ -1,52 +1,38 @@
 /**
  * 프로덕션: `npm run build` 후 `npm start`
  * public/relay-rankings.json 을 읽고 쓰며, dist 정적 파일을 함께 제공합니다.
- * BASE 경로는 vite.config 의 base 와 맞춥니다.
  */
 import fs from "node:fs/promises";
 import http from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import {
+  isRankingEntry,
+  normalizeRankingList,
+} from "./relay-rankings-logic.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname);
 const DIST = path.join(ROOT, "dist");
-/** 배포 시 정적 파일과 동일한 경로를 씁니다. 필요 시 RELAY_RANKINGS_FILE 로 덮어씁니다. */
 const JSON_FILE = process.env.RELAY_RANKINGS_FILE
   ? path.resolve(process.env.RELAY_RANKINGS_FILE)
   : path.join(DIST, "relay-rankings.json");
-/** Vite base 와 맞춤. 서브경로 배포 시 예: APP_BASE=/all_games_kkodle */
 const BASE = process.env.APP_BASE ?? "";
 const PORT = Number(process.env.PORT) || 4173;
 
-function isEntry(x) {
-  return (
-    x !== null &&
-    typeof x === "object" &&
-    typeof x.streak === "number" &&
-    typeof x.at === "string" &&
-    (x.name === undefined || typeof x.name === "string")
-  );
-}
-
-function normalize(raw) {
-  if (!Array.isArray(raw)) return [];
-  return raw
-    .filter(isEntry)
-    .sort((a, b) => {
-      if (b.streak !== a.streak) return b.streak - a.streak;
-      return new Date(b.at) - new Date(a.at);
-    })
-    .slice(0, 10);
-}
-
-async function readRankings() {
+async function readRankingsRaw() {
   try {
     const raw = await fs.readFile(JSON_FILE, "utf8");
-    return normalize(JSON.parse(raw));
+    const data = JSON.parse(raw);
+    return Array.isArray(data) ? data.filter(isRankingEntry) : [];
   } catch {
     return [];
   }
+}
+
+async function readRankings() {
+  const raw = await readRankingsRaw();
+  return normalizeRankingList(raw);
 }
 
 async function writeRankings(entries) {
@@ -113,29 +99,49 @@ const server = http.createServer(async (req, res) => {
     if (req.method === "POST") {
       const chunks = [];
       for await (const c of req) chunks.push(c);
-      let parsed;
+      let body;
       try {
-        parsed = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+        body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
       } catch {
         res.statusCode = 400;
         res.end(JSON.stringify({ error: "invalid json" }));
         return;
       }
-      if (!parsed || typeof parsed.streak !== "number") {
+      if (!body || typeof body !== "object" || typeof body.streak !== "number") {
         res.statusCode = 400;
         res.end(JSON.stringify({ error: "invalid body" }));
         return;
       }
-      const entry = {
-        streak: parsed.streak,
-        at: typeof parsed.at === "string" ? parsed.at : new Date().toISOString(),
-        name:
-          typeof parsed.name === "string" && parsed.name.trim()
-            ? parsed.name.trim().slice(0, 16)
-            : "익명",
-      };
-      const current = await readRankings();
-      const next = normalize([...current, entry]);
+      const id =
+        typeof body.id === "string" && body.id.trim()
+          ? body.id.trim().slice(0, 64)
+          : "";
+      if (!id) {
+        res.statusCode = 400;
+        res.end(JSON.stringify({ error: "missing id" }));
+        return;
+      }
+      let streak = body.streak;
+      const name =
+        typeof body.name === "string" && body.name.trim()
+          ? body.name.trim().slice(0, 16)
+          : "익명";
+      const at =
+        typeof body.at === "string" ? body.at : new Date().toISOString();
+
+      const list = await readRankingsRaw();
+      const existing = list.find(
+        (e) => typeof e.id === "string" && e.id.trim() === id,
+      );
+      if (existing && typeof existing.streak === "number" && existing.streak > streak) {
+        streak = existing.streak;
+      }
+
+      const newEntry = { streak, at, name, id };
+      const without = list.filter(
+        (e) => !(typeof e.id === "string" && e.id.trim() === id),
+      );
+      const next = normalizeRankingList([...without, newEntry]);
       await writeRankings(next);
       res.setHeader("Content-Type", "application/json; charset=utf-8");
       res.end(JSON.stringify(next));

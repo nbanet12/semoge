@@ -2,46 +2,35 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Connect, Plugin } from "vite";
+import {
+  isRankingEntry,
+  normalizeRankingList,
+} from "./relay-rankings-logic.mjs";
 
 export type RankingEntry = {
   streak: number;
   at: string;
   name?: string;
+  id?: string;
 };
-
-function isEntry(x: unknown): x is RankingEntry {
-  return (
-    x !== null &&
-    typeof x === "object" &&
-    typeof (x as RankingEntry).streak === "number" &&
-    typeof (x as RankingEntry).at === "string" &&
-    ((x as RankingEntry).name === undefined ||
-      typeof (x as RankingEntry).name === "string")
-  );
-}
-
-function normalize(raw: unknown): RankingEntry[] {
-  if (!Array.isArray(raw)) return [];
-  return raw
-    .filter(isEntry)
-    .sort((a, b) => {
-      if (b.streak !== a.streak) return b.streak - a.streak;
-      return new Date(b.at).getTime() - new Date(a.at).getTime();
-    })
-    .slice(0, 10);
-}
 
 function jsonPath(): string {
   return path.resolve(process.cwd(), "public/relay-rankings.json");
 }
 
-async function readRankings(): Promise<RankingEntry[]> {
+async function readRankingsRaw(): Promise<RankingEntry[]> {
   try {
     const raw = await fs.readFile(jsonPath(), "utf8");
-    return normalize(JSON.parse(raw) as unknown);
+    const data = JSON.parse(raw) as unknown;
+    return Array.isArray(data) ? data.filter(isRankingEntry) : [];
   } catch {
     return [];
   }
+}
+
+async function readRankings(): Promise<RankingEntry[]> {
+  const raw = await readRankingsRaw();
+  return normalizeRankingList(raw);
 }
 
 async function writeRankings(entries: RankingEntry[]): Promise<void> {
@@ -73,9 +62,9 @@ async function handleRelayApi(
     for await (const chunk of req) {
       chunks.push(chunk as Buffer);
     }
-    let parsed: unknown;
+    let body: unknown;
     try {
-      parsed = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+      body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
     } catch {
       res.statusCode = 400;
       res.setHeader("Content-Type", "application/json; charset=utf-8");
@@ -83,26 +72,47 @@ async function handleRelayApi(
       return;
     }
     if (
-      !parsed ||
-      typeof parsed !== "object" ||
-      typeof (parsed as { streak: unknown }).streak !== "number"
+      !body ||
+      typeof body !== "object" ||
+      typeof (body as { streak: unknown }).streak !== "number"
     ) {
       res.statusCode = 400;
       res.setHeader("Content-Type", "application/json; charset=utf-8");
       res.end(JSON.stringify({ error: "invalid body" }));
       return;
     }
-    const p = parsed as { streak: number; at?: string; name?: string };
-    const entry: RankingEntry = {
-      streak: p.streak,
-      at: typeof p.at === "string" ? p.at : new Date().toISOString(),
-      name:
-        typeof p.name === "string" && p.name.trim()
-          ? p.name.trim().slice(0, 16)
-          : "익명",
-    };
-    const current = await readRankings();
-    const next = normalize([...current, entry]);
+    const p = body as { streak: number; at?: string; name?: string; id?: string };
+    const id =
+      typeof p.id === "string" && p.id.trim()
+        ? p.id.trim().slice(0, 64)
+        : "";
+    if (!id) {
+      res.statusCode = 400;
+      res.setHeader("Content-Type", "application/json; charset=utf-8");
+      res.end(JSON.stringify({ error: "missing id" }));
+      return;
+    }
+    let streak = p.streak;
+    const name =
+      typeof p.name === "string" && p.name.trim()
+        ? p.name.trim().slice(0, 16)
+        : "익명";
+    const at =
+      typeof p.at === "string" ? p.at : new Date().toISOString();
+
+    const list = await readRankingsRaw();
+    const existing = list.find(
+      (e) => typeof e.id === "string" && e.id.trim() === id,
+    );
+    if (existing && typeof existing.streak === "number" && existing.streak > streak) {
+      streak = existing.streak;
+    }
+
+    const newEntry: RankingEntry = { streak, at, name, id };
+    const without = list.filter(
+      (e) => !(typeof e.id === "string" && e.id.trim() === id),
+    );
+    const next = normalizeRankingList([...without, newEntry]);
     await writeRankings(next);
     res.setHeader("Content-Type", "application/json; charset=utf-8");
     res.end(JSON.stringify(next));

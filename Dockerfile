@@ -16,7 +16,7 @@ ENV NODE_ENV=production
 ENV PORT=4173
 
 COPY --from=builder /app/dist ./dist
-COPY server.mjs ./
+COPY server.mjs relay-rankings-logic.mjs ./
 
 EXPOSE 4173
 

@@ -254,21 +254,35 @@
 }
 
 .kbd {
+  --kbd-gap: 0.15rem;
   display: flex;
   flex-direction: column;
-  gap: 0.5rem;
+  gap: var(--kbd-gap);
+  width: 100%;
+  max-width: 100%;
 }
 
 .kbd-row {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.4rem;
+  gap: var(--kbd-gap);
   justify-content: center;
+}
+
+/* 모바일: 2·3행 전체 너비 사용 (버튼 균등 분배는 아래에서 덮어씀) */
+.kbd-row--fill,
+.kbd-row--bottom {
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
+  flex-wrap: nowrap;
+  justify-content: stretch;
+  gap: var(--kbd-gap);
 }
 
 .kbd button.kbd-key {
   min-width: 2.45rem;
-  min-height: 2.65rem;
+  min-height: calc(2.65rem + 10px);
   padding: 0.55rem 0.5rem;
   font: inherit;
   font-size: 1.05rem;
@@ -315,7 +329,7 @@
 
 .kbd button.wide {
   min-width: 4.75rem;
-  min-height: 2.65rem;
+  min-height: calc(2.65rem + 10px);
   padding: 0.55rem 0.85rem;
   font: inherit;
   font-size: 0.9rem;
@@ -330,6 +344,24 @@
 .kbd button.wide:disabled {
   opacity: 0.65;
   cursor: default;
+}
+
+.kbd .kbd-row--fill button.kbd-key,
+.kbd .kbd-row--bottom button.kbd-key {
+  flex: 1 1 0;
+  min-width: 0;
+  padding-left: 0.22rem;
+  padding-right: 0.22rem;
+  font-size: clamp(0.85rem, 3.4vw, 1.05rem);
+}
+
+.kbd .kbd-row--bottom button.wide {
+  /* 자모 키 대비 각각 약 +35px (15 + 20, flex-basis) */
+  flex: 1 1 25px;
+  min-width: 0;
+  padding-left: 0.28rem;
+  padding-right: 0.28rem;
+  font-size: clamp(0.72rem, 3.1vw, 0.9rem);
 }
 
 .status {
