@@ -1,4 +1,22 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  type MutableRefObject,
+  type ReactNode,
+} from "react";
+import {
+  Navigate,
+  Outlet,
+  Route,
+  Routes,
+  useLocation,
+  useNavigate,
+  useParams,
+} from "react-router-dom";
 import { issueNewPlayerId } from "../game/playerProfile";
 import { isSupabaseConfigured } from "../lib/supabaseClient";
 import {
@@ -50,39 +68,75 @@ function saveCatchmindDisplayName(name: string): void {
   }
 }
 
-type Screen =
-  | { type: "pick" }
-  | { type: "lobby" }
-  | { type: "play"; gameId: string }
-  | { type: "create-prompt" }
-  | { type: "create-draw"; answer: string };
+type CatchMindContextValue = {
+  displayName: string;
+  toast: string | null;
+  loading: boolean;
+  lobbyGames: CatchmindGameRow[];
+  playGame: CatchmindGameRow | null;
+  guesses: CatchmindGuessRow[];
+  guessDraft: string;
+  setGuessDraft: (v: string) => void;
+  createAnswerDraft: string;
+  setCreateAnswerDraft: (v: string) => void;
+  showToast: (msg: string) => void;
+  refreshLobby: () => Promise<void>;
+  pickNickname: (name: string) => void;
+  loadPlaySession: (gameId: string) => Promise<void>;
+  sendGuess: () => Promise<void>;
+  publishDrawing: (answer: string) => Promise<void>;
+  canvasRef: MutableRefObject<HTMLCanvasElement | null>;
+  drawingHistoryRef: MutableRefObject<DrawingHistoryApi | null>;
+};
 
-export function CatchMindApp() {
+const CatchMindContext = createContext<CatchMindContextValue | null>(null);
+
+function useCatchMind(): CatchMindContextValue {
+  const v = useContext(CatchMindContext);
+  if (!v) throw new Error("useCatchMind outside provider");
+  return v;
+}
+
+function CatchMindNotConfigured(): ReactNode {
+  return (
+    <div className="catchmind">
+      <p className="catchmind-setup">
+        Supabase 환경변수{" "}
+        <code className="catchmind-code">VITE_SUPABASE_URL</code>,{" "}
+        <code className="catchmind-code">VITE_SUPABASE_ANON_KEY</code> 를
+        설정한 뒤 다시 빌드해 주세요.
+      </p>
+      <p className="catchmind-setup-hint">
+        DB·Storage·RPC는{" "}
+        <code className="catchmind-code">supabase/catchmind-schema.sql</code>
+        을 Supabase SQL 편집기에서 실행하면 됩니다.
+      </p>
+    </div>
+  );
+}
+
+function CatchMindShell(): ReactNode {
+  const navigate = useNavigate();
+  const location = useLocation();
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const drawingHistoryRef = useRef<DrawingHistoryApi | null>(null);
-  const [screen, setScreen] = useState<Screen>(() => {
-    const saved = loadCatchmindDisplayName().trim();
-    return saved ? { type: "lobby" } : { type: "pick" };
-  });
   const [displayName, setDisplayName] = useState(() =>
     loadCatchmindDisplayName(),
   );
   const [toast, setToast] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
-
   const [lobbyGames, setLobbyGames] = useState<CatchmindGameRow[]>([]);
   const [playGame, setPlayGame] = useState<CatchmindGameRow | null>(null);
   const [guesses, setGuesses] = useState<CatchmindGuessRow[]>([]);
   const [guessDraft, setGuessDraft] = useState("");
-
   const [createAnswerDraft, setCreateAnswerDraft] = useState("");
+
+  const configured = isSupabaseConfigured();
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
     window.setTimeout(() => setToast(null), 2800);
   }, []);
-
-  const configured = isSupabaseConfigured();
 
   const refreshLobby = useCallback(async () => {
     if (!configured) return;
@@ -101,8 +155,8 @@ export function CatchMindApp() {
 
   useEffect(() => {
     if (!configured) return;
-    if (screen.type === "lobby") void refreshLobby();
-  }, [configured, screen.type, refreshLobby]);
+    if (location.pathname === "/catchmind/lobby") void refreshLobby();
+  }, [configured, location.pathname, refreshLobby]);
 
   const pickNickname = useCallback(
     (name: string) => {
@@ -110,39 +164,42 @@ export function CatchMindApp() {
       if (!n) return;
       saveCatchmindDisplayName(n);
       setDisplayName(n);
-      setScreen({ type: "lobby" });
+      navigate("/catchmind/lobby", { replace: true });
     },
-    [],
+    [navigate],
   );
 
-  const openGame = useCallback(
+  const loadPlaySession = useCallback(
     async (gameId: string) => {
       if (!configured) return;
+      setPlayGame(null);
       setLoading(true);
       try {
         const g = await getCatchmindGame(gameId);
         if (!g) {
           showToast("게임을 찾을 수 없습니다.");
+          navigate("/catchmind/lobby", { replace: true });
           return;
         }
         setPlayGame(g);
         const gs = await listGuessesForGame(gameId);
         setGuesses(gs);
         setGuessDraft("");
-        setScreen({ type: "play", gameId });
       } catch (e) {
         showToast(
-          e instanceof Error ? e.message : "게임 정보를 불러오지 못했습니다.",
+          e instanceof Error
+            ? e.message
+            : "게임 정보를 불러오지 못했습니다.",
         );
       } finally {
         setLoading(false);
       }
     },
-    [configured, showToast],
+    [configured, showToast, navigate],
   );
 
   const sendGuess = useCallback(async () => {
-    if (!configured || screen.type !== "play" || !playGame) return;
+    if (!configured || !playGame) return;
     const text = guessDraft.trim();
     if (!text) {
       showToast("정답을 입력해 주세요.");
@@ -151,7 +208,7 @@ export function CatchMindApp() {
     const name = displayName.trim();
     if (!name) {
       showToast("닉네임을 먼저 선택해 주세요.");
-      setScreen({ type: "pick" });
+      navigate("/catchmind/pick");
       return;
     }
     setLoading(true);
@@ -185,228 +242,299 @@ export function CatchMindApp() {
     }
   }, [
     configured,
-    screen,
     playGame,
     guessDraft,
     displayName,
     showToast,
+    navigate,
   ]);
 
-  const publishDrawing = useCallback(async () => {
-    if (!configured || screen.type !== "create-draw") return;
-    const answer = screen.answer.trim();
-    if (!answer) {
-      showToast("제시어가 비었습니다.");
-      return;
-    }
-    const author = displayName.trim();
-    if (!author) {
-      showToast("닉네임을 먼저 선택해 주세요.");
-      setScreen({ type: "pick" });
-      return;
-    }
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    setLoading(true);
-    try {
-      const blob = await canvasToImageBlob(canvas);
-      const gameId = issueNewPlayerId();
-      const path = await uploadDrawing(gameId, blob);
-      await createCatchmindGame({
-        id: gameId,
-        authorDisplayName: author,
-        answerText: answer,
-        drawingStoragePath: path,
-      });
-      showToast("퀴즈가 올라갔어요!");
-      setScreen({ type: "lobby" });
-      void refreshLobby();
-    } catch (e) {
-      showToast(
-        e instanceof Error ? e.message : "저장에 실패했습니다.",
-      );
-    } finally {
-      setLoading(false);
-    }
-  }, [configured, screen, displayName, showToast, refreshLobby]);
+  const publishDrawing = useCallback(
+    async (answer: string) => {
+      if (!configured) return;
+      const trimmed = answer.trim();
+      if (!trimmed) {
+        showToast("제시어가 비었습니다.");
+        return;
+      }
+      const author = displayName.trim();
+      if (!author) {
+        showToast("닉네임을 먼저 선택해 주세요.");
+        navigate("/catchmind/pick");
+        return;
+      }
+      const canvas = canvasRef.current;
+      if (!canvas) return;
+      setLoading(true);
+      try {
+        const blob = await canvasToImageBlob(canvas);
+        const gameId = issueNewPlayerId();
+        const path = await uploadDrawing(gameId, blob);
+        await createCatchmindGame({
+          id: gameId,
+          authorDisplayName: author,
+          answerText: trimmed,
+          drawingStoragePath: path,
+        });
+        showToast("퀴즈가 올라갔어요!");
+        navigate("/catchmind/lobby", { replace: true });
+        void refreshLobby();
+      } catch (e) {
+        showToast(
+          e instanceof Error ? e.message : "저장에 실패했습니다.",
+        );
+      } finally {
+        setLoading(false);
+      }
+    },
+    [configured, displayName, showToast, navigate, refreshLobby],
+  );
 
-  if (!configured) {
-    return (
-      <div className="catchmind">
-        <p className="catchmind-setup">
-          Supabase 환경변수{" "}
-          <code className="catchmind-code">VITE_SUPABASE_URL</code>,{" "}
-          <code className="catchmind-code">VITE_SUPABASE_ANON_KEY</code> 를
-          설정한 뒤 다시 빌드해 주세요.
-        </p>
-        <p className="catchmind-setup-hint">
-          DB·Storage·RPC는{" "}
-          <code className="catchmind-code">supabase/catchmind-schema.sql</code>
-          을 Supabase SQL 편집기에서 실행하면 됩니다.
-        </p>
-      </div>
-    );
+  const value: CatchMindContextValue = {
+    displayName,
+    toast,
+    loading,
+    lobbyGames,
+    playGame,
+    guesses,
+    guessDraft,
+    setGuessDraft,
+    createAnswerDraft,
+    setCreateAnswerDraft,
+    showToast,
+    refreshLobby,
+    pickNickname,
+    loadPlaySession,
+    sendGuess,
+    publishDrawing,
+    canvasRef,
+    drawingHistoryRef,
+  };
+
+  return (
+    <CatchMindContext.Provider value={value}>
+      <Outlet />
+    </CatchMindContext.Provider>
+  );
+}
+
+function CatchMindLayout(): ReactNode {
+  if (!isSupabaseConfigured()) {
+    return <CatchMindNotConfigured />;
   }
+  return <CatchMindShell />;
+}
 
-  if (screen.type === "pick") {
-    return (
-      <div className="catchmind">
-        {toast && (
-          <div className="catchmind-toast" role="status">
-            {toast}
-          </div>
-        )}
-        <h2 className="catchmind-title">캐치마인드</h2>
-        <p className="catchmind-lead">누구로 들어갈지 선택해 주세요.</p>
-        <ul className="catchmind-nick-grid">
-          {CATCHMIND_NICKNAMES.map((n) => (
-            <li key={n}>
-              <button
-                type="button"
-                className="catchmind-nick-btn"
-                onClick={() => pickNickname(n)}
-              >
-                {n}
-              </button>
-            </li>
-          ))}
-        </ul>
-      </div>
-    );
-  }
+function CatchMindIndex(): ReactNode {
+  const saved = loadCatchmindDisplayName().trim();
+  return <Navigate to={saved ? "lobby" : "pick"} replace />;
+}
 
-  if (screen.type === "lobby") {
-    return (
-      <div className="catchmind catchmind--lobby">
-        {toast && (
-          <div className="catchmind-toast" role="status">
-            {toast}
-          </div>
-        )}
-        <header className="catchmind-bar">
-          <span className="catchmind-me">
-            {displayName.trim() || "—"}
-          </span>
-          <button
-            type="button"
-            className="catchmind-link"
-            onClick={() => setScreen({ type: "pick" })}
-          >
-            닉 변경
-          </button>
-        </header>
-        <h2 className="catchmind-title">퀴즈 목록</h2>
-        <div className="catchmind-actions">
-          <button
-            type="button"
-            className="catchmind-primary"
-            disabled={loading}
-            onClick={() => setScreen({ type: "create-prompt" })}
-          >
-            게임 만들기
-          </button>
-          <button
-            type="button"
-            className="catchmind-secondary"
-            disabled={loading}
-            onClick={() => void refreshLobby()}
-          >
-            새로고침
-          </button>
+function CatchMindPick(): ReactNode {
+  const { toast, pickNickname } = useCatchMind();
+  return (
+    <div className="catchmind">
+      {toast && (
+        <div className="catchmind-toast" role="status">
+          {toast}
         </div>
-        <ul className="catchmind-game-grid">
-          {lobbyGames.length === 0 && !loading && (
-            <li className="catchmind-empty catchmind-empty--grid">
-              아직 퀴즈가 없어요.
-            </li>
-          )}
-          {lobbyGames.map((g) => {
-            const thumbUrl = getDrawingPublicUrl(g.drawing_storage_path);
-            const dateStr = new Date(g.created_at).toLocaleString("ko-KR", {
-              month: "numeric",
-              day: "numeric",
-              hour: "2-digit",
-              minute: "2-digit",
-            });
-            const nSolvers = g.correct_solver_count ?? 0;
-            const desc =
-              nSolvers > 0
-                ? `${nSolvers}명이 맞혔어요. 아직인 분은 계속 도전해 보세요.`
-                : `${g.author_display_name}님의 문제 — 도전해 보세요.`;
-            return (
-              <li key={g.id}>
-                <button
-                  type="button"
-                  className="catchmind-game-card"
-                  onClick={() => void openGame(g.id)}
-                >
-                  <div className="catchmind-game-card-thumb-wrap">
-                    <img
-                      src={thumbUrl}
-                      alt=""
-                      className="catchmind-game-card-thumb"
-                      loading="lazy"
-                      decoding="async"
-                    />
-                    <span
-                      className={
-                        nSolvers > 0 || g.status === "solved"
-                          ? "catchmind-tag catchmind-tag--warm catchmind-tag--float"
-                          : "catchmind-tag catchmind-tag--open catchmind-tag--float"
-                      }
-                    >
-                      {nSolvers > 0 || g.status === "solved"
-                        ? "도전 중"
-                        : "진행중"}
-                    </span>
-                  </div>
-                  <div className="catchmind-game-card-body">
-                    <div className="catchmind-game-card-title">
-                      <span className="catchmind-game-card-author">
-                        {g.author_display_name}
-                      </span>
-                      <span className="catchmind-game-card-dot" aria-hidden>
-                        ·
-                      </span>
-                      <time
-                        className="catchmind-game-card-time"
-                        dateTime={g.created_at}
-                      >
-                        {dateStr}
-                      </time>
-                    </div>
-                    <p className="catchmind-game-card-desc">{desc}</p>
-                  </div>
-                </button>
-              </li>
-            );
-          })}
-        </ul>
-      </div>
-    );
+      )}
+      <h2 className="catchmind-title">캐치마인드</h2>
+      <p className="catchmind-lead">누구로 들어갈지 선택해 주세요.</p>
+      <ul className="catchmind-nick-grid">
+        {CATCHMIND_NICKNAMES.map((n) => (
+          <li key={n}>
+            <button
+              type="button"
+              className="catchmind-nick-btn"
+              onClick={() => pickNickname(n)}
+            >
+              {n}
+            </button>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+function CatchMindLobby(): ReactNode {
+  const navigate = useNavigate();
+  const {
+    displayName,
+    toast,
+    loading,
+    lobbyGames,
+    refreshLobby,
+  } = useCatchMind();
+
+  if (!displayName.trim()) {
+    return <Navigate to="/catchmind/pick" replace />;
   }
 
-  if (screen.type === "play" && playGame) {
-    const imageUrl = getDrawingPublicUrl(playGame.drawing_storage_path);
-    const solverNames = uniqueSolverNames(guesses);
-    return (
-      <div className="catchmind">
-        {toast && (
-          <div className="catchmind-toast" role="status">
-            {toast}
-          </div>
-        )}
+  return (
+    <div className="catchmind catchmind--lobby">
+      {toast && (
+        <div className="catchmind-toast" role="status">
+          {toast}
+        </div>
+      )}
+      <header className="catchmind-bar">
+        <span className="catchmind-me">
+          {displayName.trim() || "—"}
+        </span>
         <button
           type="button"
-          className="catchmind-back"
-          onClick={() => {
-            setPlayGame(null);
-            setScreen({ type: "lobby" });
-            void refreshLobby();
-          }}
+          className="catchmind-link"
+          onClick={() => navigate("/catchmind/pick")}
         >
-          ← 목록
+          닉 변경
         </button>
+      </header>
+      <h2 className="catchmind-title">퀴즈 목록</h2>
+      <div className="catchmind-actions">
+        <button
+          type="button"
+          className="catchmind-primary"
+          disabled={loading}
+          onClick={() => navigate("/catchmind/new")}
+        >
+          게임 만들기
+        </button>
+        <button
+          type="button"
+          className="catchmind-secondary"
+          disabled={loading}
+          onClick={() => void refreshLobby()}
+        >
+          새로고침
+        </button>
+      </div>
+      <ul className="catchmind-game-grid">
+        {lobbyGames.length === 0 && !loading && (
+          <li className="catchmind-empty catchmind-empty--grid">
+            아직 퀴즈가 없어요.
+          </li>
+        )}
+        {lobbyGames.map((g) => {
+          const thumbUrl = getDrawingPublicUrl(g.drawing_storage_path);
+          const dateStr = new Date(g.created_at).toLocaleString("ko-KR", {
+            month: "numeric",
+            day: "numeric",
+            hour: "2-digit",
+            minute: "2-digit",
+          });
+          const nSolvers = g.correct_solver_count ?? 0;
+          const desc =
+            nSolvers > 0
+              ? `${nSolvers}명이 맞혔어요. 아직인 분은 계속 도전해 보세요.`
+              : `${g.author_display_name}님의 문제 — 도전해 보세요.`;
+          return (
+            <li key={g.id}>
+              <button
+                type="button"
+                className="catchmind-game-card"
+                onClick={() => navigate(`/catchmind/play/${g.id}`)}
+              >
+                <div className="catchmind-game-card-thumb-wrap">
+                  <img
+                    src={thumbUrl}
+                    alt=""
+                    className="catchmind-game-card-thumb"
+                    loading="lazy"
+                    decoding="async"
+                  />
+                  <span
+                    className={
+                      nSolvers > 0 || g.status === "solved"
+                        ? "catchmind-tag catchmind-tag--warm catchmind-tag--float"
+                        : "catchmind-tag catchmind-tag--open catchmind-tag--float"
+                    }
+                  >
+                    {nSolvers > 0 || g.status === "solved"
+                      ? "도전 중"
+                      : "진행중"}
+                  </span>
+                </div>
+                <div className="catchmind-game-card-body">
+                  <div className="catchmind-game-card-title">
+                    <span className="catchmind-game-card-author">
+                      {g.author_display_name}
+                    </span>
+                    <span className="catchmind-game-card-dot" aria-hidden>
+                      ·
+                    </span>
+                    <time
+                      className="catchmind-game-card-time"
+                      dateTime={g.created_at}
+                    >
+                      {dateStr}
+                    </time>
+                  </div>
+                  <p className="catchmind-game-card-desc">{desc}</p>
+                </div>
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+}
+
+function CatchMindPlay(): ReactNode {
+  const navigate = useNavigate();
+  const { gameId } = useParams<{ gameId: string }>();
+  const {
+    toast,
+    loading,
+    playGame,
+    guesses,
+    guessDraft,
+    setGuessDraft,
+    loadPlaySession,
+    sendGuess,
+  } = useCatchMind();
+
+  useEffect(() => {
+    if (!gameId) return;
+    void loadPlaySession(gameId);
+  }, [gameId, loadPlaySession]);
+
+  if (!gameId) {
+    return <Navigate to="/catchmind/lobby" replace />;
+  }
+
+  if (!playGame || playGame.id !== gameId) {
+    return (
+      <div className="catchmind">
+        {toast && (
+          <div className="catchmind-toast" role="status">
+            {toast}
+          </div>
+        )}
+        <p className="catchmind-lead">불러오는 중…</p>
+      </div>
+    );
+  }
+
+  const imageUrl = getDrawingPublicUrl(playGame.drawing_storage_path);
+  const solverNames = uniqueSolverNames(guesses);
+
+  return (
+    <div className="catchmind">
+      {toast && (
+        <div className="catchmind-toast" role="status">
+          {toast}
+        </div>
+      )}
+      <button
+        type="button"
+        className="catchmind-back"
+        onClick={() => navigate(-1)}
+      >
+        ← 목록
+      </button>
         <div className="catchmind-draw-wrap">
           <img
             src={imageUrl}
@@ -454,93 +582,131 @@ export function CatchMindApp() {
             </ul>
           </div>
         )}
-      </div>
-    );
-  }
+    </div>
+  );
+}
 
-  if (screen.type === "create-prompt") {
-    return (
-      <div className="catchmind">
-        {toast && (
-          <div className="catchmind-toast" role="status">
-            {toast}
-          </div>
-        )}
-        <button
-          type="button"
-          className="catchmind-back"
-          onClick={() => setScreen({ type: "lobby" })}
-        >
-          ← 취소
-        </button>
-        <h2 className="catchmind-title">제시어</h2>
-        <p className="catchmind-lead">
-          다른 사람이 맞출 단어·구를 정해 주세요.
-        </p>
-        <input
-          className="catchmind-input catchmind-input--block"
-          type="text"
-          maxLength={80}
-          placeholder="예: 초코파이"
-          value={createAnswerDraft}
-          onChange={(e) => setCreateAnswerDraft(e.target.value)}
-        />
-        <button
-          type="button"
-          className="catchmind-primary catchmind-primary--full"
-          onClick={() => {
-            const t = createAnswerDraft.trim();
-            if (!t) {
-              showToast("제시어를 입력해 주세요.");
-              return;
-            }
-            setScreen({ type: "create-draw", answer: t });
-            setCreateAnswerDraft("");
-          }}
-        >
-          그리기로 이동
-        </button>
-      </div>
-    );
-  }
+function CatchMindCreatePrompt(): ReactNode {
+  const navigate = useNavigate();
+  const { toast, createAnswerDraft, setCreateAnswerDraft, showToast } =
+    useCatchMind();
 
-  if (screen.type === "create-draw") {
-    return (
-      <div className="catchmind catchmind--draw-screen">
-        {toast && (
-          <div className="catchmind-toast" role="status">
-            {toast}
-          </div>
-        )}
-        <p className="catchmind-draw-prompt" aria-label="제시어">
-          <strong>{screen.answer}</strong>
-        </p>
-        <DrawingCanvas
-          canvasRef={canvasRef}
-          className="catchmind-canvas"
-          brushHistoryRef={drawingHistoryRef}
-        />
-        <div className="catchmind-draw-actions">
-          <button
-            type="button"
-            className="catchmind-secondary"
-            disabled={loading}
-            onClick={() => drawingHistoryRef.current?.clearHistory()}
-          >
-            지우기
-          </button>
-          <button
-            type="button"
-            className="catchmind-primary"
-            disabled={loading}
-            onClick={() => void publishDrawing()}
-          >
-            생성
-          </button>
+  return (
+    <div className="catchmind">
+      {toast && (
+        <div className="catchmind-toast" role="status">
+          {toast}
         </div>
-      </div>
-    );
+      )}
+      <button
+        type="button"
+        className="catchmind-back"
+        onClick={() => navigate(-1)}
+      >
+        ← 취소
+      </button>
+      <h2 className="catchmind-title">제시어</h2>
+      <p className="catchmind-lead">
+        다른 사람이 맞출 단어·구를 정해 주세요.
+      </p>
+      <input
+        className="catchmind-input catchmind-input--block"
+        type="text"
+        maxLength={80}
+        placeholder="예: 초코파이"
+        value={createAnswerDraft}
+        onChange={(e) => setCreateAnswerDraft(e.target.value)}
+      />
+      <button
+        type="button"
+        className="catchmind-primary catchmind-primary--full"
+        onClick={() => {
+          const t = createAnswerDraft.trim();
+          if (!t) {
+            showToast("제시어를 입력해 주세요.");
+            return;
+          }
+          navigate("/catchmind/new/draw", { state: { answer: t } });
+          setCreateAnswerDraft("");
+        }}
+      >
+        그리기로 이동
+      </button>
+    </div>
+  );
+}
+
+function CatchMindCreateDraw(): ReactNode {
+  const navigate = useNavigate();
+  const location = useLocation();
+  const { toast, publishDrawing, canvasRef, drawingHistoryRef, loading } =
+    useCatchMind();
+  const answer =
+    (location.state as { answer?: string } | null | undefined)?.answer ?? "";
+
+  if (!answer.trim()) {
+    return <Navigate to="/catchmind/new" replace />;
   }
 
-  return null;
+  return (
+    <div className="catchmind catchmind--draw-screen">
+      {toast && (
+        <div className="catchmind-toast" role="status">
+          {toast}
+        </div>
+      )}
+      <button
+        type="button"
+        className="catchmind-back"
+        onClick={() => navigate(-1)}
+      >
+        ← 제시어
+      </button>
+      <p className="catchmind-draw-prompt" aria-label="제시어">
+        <strong>{answer}</strong>
+      </p>
+      <DrawingCanvas
+        canvasRef={canvasRef}
+        className="catchmind-canvas"
+        brushHistoryRef={drawingHistoryRef}
+      />
+      <div className="catchmind-draw-actions">
+        <button
+          type="button"
+          className="catchmind-secondary"
+          disabled={loading}
+          onClick={() => drawingHistoryRef.current?.clearHistory()}
+        >
+          지우기
+        </button>
+        <button
+          type="button"
+          className="catchmind-primary"
+          disabled={loading}
+          onClick={() => void publishDrawing(answer)}
+        >
+          생성
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * `/catchmind/*` 아래에 두고 쓰는 중첩 라우트.
+ * 브라우저·시스템 뒤로가기가 히스토리 스택과 맞습니다.
+ */
+export function CatchMindApp(): ReactNode {
+  return (
+    <Routes>
+      <Route element={<CatchMindLayout />}>
+        <Route index element={<CatchMindIndex />} />
+        <Route path="pick" element={<CatchMindPick />} />
+        <Route path="lobby" element={<CatchMindLobby />} />
+        <Route path="play/:gameId" element={<CatchMindPlay />} />
+        <Route path="new" element={<CatchMindCreatePrompt />} />
+        <Route path="new/draw" element={<CatchMindCreateDraw />} />
+      </Route>
+    </Routes>
+  );
 }

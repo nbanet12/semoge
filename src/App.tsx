@@ -6,6 +6,7 @@ import {
   useState,
   type CSSProperties,
 } from "react";
+import { Link, Route, Routes, useLocation } from "react-router-dom";
 import { CatchMindApp } from "./catchmind/CatchMindApp";
 import "./App.css";
 import {
@@ -71,7 +72,8 @@ function buildLoseShareText(streak: number): string {
 }
 
 export default function App() {
-  const [appTab, setAppTab] = useState<"kkodle" | "catchmind">("kkodle");
+  const location = useLocation();
+  const catchmindTab = location.pathname.startsWith("/catchmind");
 
   const [{ session: initialSession }] = useState(() => ({
     session: loadRelaySession(),
@@ -328,7 +330,7 @@ export default function App() {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (appTab !== "kkodle") return;
+      if (catchmindTab) return;
       if (profileModal !== null) return;
       if (ended) return;
       if (e.isComposing) return;
@@ -360,7 +362,7 @@ export default function App() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [addJamo, backspace, submit, ended, profileModal, appTab]);
+  }, [addJamo, backspace, submit, ended, profileModal, catchmindTab]);
 
   const kbdRows = useMemo(() => keyboardRows(), []);
 
@@ -423,33 +425,33 @@ export default function App() {
   return (
     <div className="app">
       <div className="app-top-tabs" role="tablist" aria-label="게임 선택">
-        <button
-          type="button"
+        <Link
+          to="/"
           role="tab"
-          aria-selected={appTab === "kkodle"}
+          aria-selected={!catchmindTab}
           className={
-            appTab === "kkodle" ? "app-tab app-tab--active" : "app-tab"
+            !catchmindTab ? "app-tab app-tab--active" : "app-tab"
           }
-          onClick={() => setAppTab("kkodle")}
         >
           꼬들
-        </button>
-        <button
-          type="button"
+        </Link>
+        <Link
+          to="/catchmind"
           role="tab"
-          aria-selected={appTab === "catchmind"}
+          aria-selected={catchmindTab}
           className={
-            appTab === "catchmind" ? "app-tab app-tab--active" : "app-tab"
+            catchmindTab ? "app-tab app-tab--active" : "app-tab"
           }
-          onClick={() => setAppTab("catchmind")}
         >
           캐치마인드
-        </button>
+        </Link>
       </div>
 
-      {appTab === "catchmind" ? (
-        <CatchMindApp />
-      ) : (
+      <Routes>
+        <Route path="/catchmind/*" element={<CatchMindApp />} />
+        <Route
+          path="/*"
+          element={
         <>
       {copyToast && (
         <div className="toast toast--success" role="status">
@@ -877,7 +879,9 @@ export default function App() {
         </div>
       )}
         </>
-      )}
+          }
+        />
+      </Routes>
     </div>
   );
 }

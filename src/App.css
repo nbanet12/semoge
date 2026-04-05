@@ -24,6 +24,11 @@
   cursor: pointer;
   background: transparent;
   color: #868e96;
+  text-decoration: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
 }
 
 .app-tab:hover {
