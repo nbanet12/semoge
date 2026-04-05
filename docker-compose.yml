@@ -6,7 +6,13 @@
 
 services:
   kkodle:
-    build: .
+    build:
+      context: .
+      args:
+        # 프로젝트 루(.env) 또는 쉘 환경변수 — 빌드 시 번들에 반영
+        VITE_SUPABASE_URL: ${VITE_SUPABASE_URL:-}
+        VITE_SUPABASE_ANON_KEY: ${VITE_SUPABASE_ANON_KEY:-}
+        VITE_RELAY_RANKINGS_API: ${VITE_RELAY_RANKINGS_API:-}
     ports:
       - "4173:4173"
     environment:

@@ -1,6 +1,14 @@
 # 빌드 (package-lock.json 없으면 npm install 로 해결 — 있으면 커밋 권장)
+# VITE_* 는 이 단계에서 번들에 들어갑니다. runner 의 environment 만으로는 주입되지 않습니다.
 FROM node:20-alpine AS builder
 WORKDIR /app
+
+ARG VITE_SUPABASE_URL
+ARG VITE_SUPABASE_ANON_KEY
+ARG VITE_RELAY_RANKINGS_API
+ENV VITE_SUPABASE_URL=$VITE_SUPABASE_URL
+ENV VITE_SUPABASE_ANON_KEY=$VITE_SUPABASE_ANON_KEY
+ENV VITE_RELAY_RANKINGS_API=$VITE_RELAY_RANKINGS_API
 
 COPY package.json ./
 RUN npm install
