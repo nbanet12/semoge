@@ -596,6 +596,18 @@
   align-items: center;
 }
 
+.catchmind-tool-row--triple .catchmind-tool-btn {
+  flex: 1 1 0;
+  min-width: 0;
+  font-size: 0.78rem;
+  padding: 0.42rem 0.35rem;
+}
+
+.catchmind-tool-btn--undo:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
 .catchmind-tool-btn {
   flex: 1;
   padding: 0.45rem 0.6rem;
@@ -655,6 +667,28 @@
     0 0 0 1px #dee2e6;
 }
 
+.catchmind-canvas-shell {
+  position: relative;
+  width: 100%;
+}
+
+.catchmind-brush-cursor {
+  position: absolute;
+  left: 0;
+  top: 0;
+  pointer-events: none;
+  border: 2px solid rgba(0, 0, 0, 0.38);
+  border-radius: 50%;
+  box-sizing: border-box;
+  transform: translate(-50%, -50%);
+  display: none;
+  z-index: 2;
+}
+
+.catchmind-brush-cursor.catchmind-brush-cursor--eraser {
+  border-color: rgba(25, 113, 194, 0.62);
+}
+
 .catchmind-canvas {
   display: block;
   width: 100%;
@@ -663,6 +697,7 @@
   border: 2px solid #dee2e6;
   background: #fff;
   max-width: 100%;
+  cursor: none;
 }
 
 /* 그리기 화면만: 상위(.app 28rem)보다 넓게 — 태블릿·데스크톱에서 캔버스 활용 */

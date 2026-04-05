@@ -3,8 +3,8 @@ import { issueNewPlayerId } from "../game/playerProfile";
 import { isSupabaseConfigured } from "../lib/supabaseClient";
 import {
   canvasToImageBlob,
-  clearDrawingCanvas,
   DrawingCanvas,
+  type DrawingHistoryApi,
 } from "./DrawingCanvas";
 import {
   createCatchmindGame,
@@ -59,6 +59,7 @@ type Screen =
 
 export function CatchMindApp() {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const drawingHistoryRef = useRef<DrawingHistoryApi | null>(null);
   const [screen, setScreen] = useState<Screen>(() => {
     const saved = loadCatchmindDisplayName().trim();
     return saved ? { type: "lobby" } : { type: "pick" };
@@ -514,13 +515,17 @@ export function CatchMindApp() {
         <p className="catchmind-draw-prompt" aria-label="제시어">
           <strong>{screen.answer}</strong>
         </p>
-        <DrawingCanvas canvasRef={canvasRef} className="catchmind-canvas" />
+        <DrawingCanvas
+          canvasRef={canvasRef}
+          className="catchmind-canvas"
+          brushHistoryRef={drawingHistoryRef}
+        />
         <div className="catchmind-draw-actions">
           <button
             type="button"
             className="catchmind-secondary"
             disabled={loading}
-            onClick={() => clearDrawingCanvas(canvasRef.current)}
+            onClick={() => drawingHistoryRef.current?.clearHistory()}
           >
             지우기
           </button>
