@@ -11,6 +11,7 @@
     "generate:answer-words": "python3 scripts/build_answer_words.py"
   },
   "dependencies": {
+    "@supabase/supabase-js": "^2.101.1",
     "react": "^19.0.0",
     "react-dom": "^19.0.0"
   },

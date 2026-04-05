@@ -6,6 +6,7 @@ import {
   useState,
   type CSSProperties,
 } from "react";
+import { CatchMindApp } from "./catchmind/CatchMindApp";
 import "./App.css";
 import {
   COLS,
@@ -70,6 +71,8 @@ function buildLoseShareText(streak: number): string {
 }
 
 export default function App() {
+  const [appTab, setAppTab] = useState<"kkodle" | "catchmind">("kkodle");
+
   const [{ session: initialSession }] = useState(() => ({
     session: loadRelaySession(),
   }));
@@ -410,6 +413,35 @@ export default function App() {
 
   return (
     <div className="app">
+      <div className="app-top-tabs" role="tablist" aria-label="게임 선택">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={appTab === "kkodle"}
+          className={
+            appTab === "kkodle" ? "app-tab app-tab--active" : "app-tab"
+          }
+          onClick={() => setAppTab("kkodle")}
+        >
+          꼬들
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={appTab === "catchmind"}
+          className={
+            appTab === "catchmind" ? "app-tab app-tab--active" : "app-tab"
+          }
+          onClick={() => setAppTab("catchmind")}
+        >
+          캐치마인드
+        </button>
+      </div>
+
+      {appTab === "catchmind" ? (
+        <CatchMindApp />
+      ) : (
+        <>
       {copyToast && (
         <div className="toast toast--success" role="status">
           결과가 복사되었습니다.
@@ -834,6 +866,8 @@ export default function App() {
             </button>
           </div>
         </div>
+      )}
+        </>
       )}
     </div>
   );
