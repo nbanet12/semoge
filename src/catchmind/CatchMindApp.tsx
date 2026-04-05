@@ -429,7 +429,9 @@ export function CatchMindApp() {
               value={guessDraft}
               onChange={(e) => setGuessDraft(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key === "Enter") void sendGuess();
+                if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                  void sendGuess();
+                }
               }}
             />
             <button

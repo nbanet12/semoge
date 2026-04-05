@@ -328,9 +328,18 @@ export default function App() {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (appTab !== "kkodle") return;
       if (profileModal !== null) return;
       if (ended) return;
       if (e.isComposing) return;
+      const el = e.target as HTMLElement | null;
+      if (
+        el &&
+        (el.closest("input, textarea, select") ||
+          el.isContentEditable)
+      ) {
+        return;
+      }
 
       if (e.key === "Backspace") {
         e.preventDefault();
@@ -351,7 +360,7 @@ export default function App() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [addJamo, backspace, submit, ended, profileModal]);
+  }, [addJamo, backspace, submit, ended, profileModal, appTab]);
 
   const kbdRows = useMemo(() => keyboardRows(), []);
 

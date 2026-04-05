@@ -335,10 +335,33 @@
 }
 
 .catchmind-input {
-  padding: 0.6rem 0.75rem;
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0.65rem 0.8rem;
+  min-height: 2.85rem;
+  line-height: 1.45;
   border-radius: 8px;
   border: 1px solid #ced4da;
   font-size: 1rem;
+  font-weight: 500;
+  color: #1a1a1b;
+  background-color: #fff;
+  caret-color: #1a1a1b;
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+.catchmind-input::placeholder {
+  color: #adb5bd;
+  opacity: 1;
+}
+
+.catchmind-input:focus {
+  outline: none;
+  border-color: #228be6;
+  box-shadow: 0 0 0 2px rgba(34, 139, 230, 0.22);
 }
 
 .catchmind-input--block {
