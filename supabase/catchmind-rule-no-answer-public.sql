@@ -1,0 +1,158 @@
+-- 기존 프로젝트에 적용: 정답 공개 없음, 맞춘 기록만 guesses(정답 행)로 조회.
+-- Supabase SQL 편집기에서 실행.
+--
+-- PostgreSQL: OUT/returns table 컬럼이 바뀌면 CREATE OR REPLACE 불가 → 기존 함수 삭제 후 재생성.
+
+drop function if exists public.catchmind_list_games();
+drop function if exists public.catchmind_get_game(uuid);
+
+-- 정답 맞춘 행만 클라이언트에서 읽기 (오답 목록은 숨김)
+drop policy if exists "catchmind_guesses_select" on public.catchmind_guesses;
+drop policy if exists "catchmind_guesses_select_correct_only" on public.catchmind_guesses;
+create policy "catchmind_guesses_select_correct_only"
+  on public.catchmind_guesses for select
+  to anon, authenticated
+  using (is_correct = true);
+
+-- 목록: 정답 텍스트는 항상 비공개, 맞춘 인원 수 포함
+create or replace function public.catchmind_list_games()
+returns table (
+  id uuid,
+  created_at timestamptz,
+  author_display_name text,
+  drawing_storage_path text,
+  status text,
+  solved_by_display_name text,
+  solved_at timestamptz,
+  answer_text text,
+  correct_solver_count integer
+)
+language sql
+security definer
+set search_path = public
+stable
+as $$
+  select
+    g.id,
+    g.created_at,
+    g.author_display_name,
+    g.drawing_storage_path,
+    g.status,
+    g.solved_by_display_name,
+    g.solved_at,
+    null::text as answer_text,
+    coalesce(
+      (
+        select count(*)::integer
+        from public.catchmind_guesses cg
+        where cg.game_id = g.id
+          and cg.is_correct
+      ),
+      0
+    ) as correct_solver_count
+  from public.catchmind_games g
+  order by g.created_at desc;
+$$;
+
+grant execute on function public.catchmind_list_games() to anon, authenticated;
+
+-- 단건
+create or replace function public.catchmind_get_game(p_id uuid)
+returns table (
+  id uuid,
+  created_at timestamptz,
+  author_display_name text,
+  drawing_storage_path text,
+  status text,
+  solved_by_display_name text,
+  solved_at timestamptz,
+  answer_text text,
+  correct_solver_count integer
+)
+language sql
+security definer
+set search_path = public
+stable
+as $$
+  select
+    g.id,
+    g.created_at,
+    g.author_display_name,
+    g.drawing_storage_path,
+    g.status,
+    g.solved_by_display_name,
+    g.solved_at,
+    null::text as answer_text,
+    coalesce(
+      (
+        select count(*)::integer
+        from public.catchmind_guesses cg
+        where cg.game_id = g.id
+          and cg.is_correct
+      ),
+      0
+    ) as correct_solver_count
+  from public.catchmind_games g
+  where g.id = p_id;
+$$;
+
+grant execute on function public.catchmind_get_game(uuid) to anon, authenticated;
+
+-- 추측: 정답이어도 공개 없음, 게임은 막지 않음 (status/solved_by 미갱신)
+create or replace function public.catchmind_submit_guess(
+  p_game_id uuid,
+  p_guesser text,
+  p_guess text
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  g record;
+  norm_guess text;
+  norm_answer text;
+  correct boolean;
+begin
+  if p_guesser is null or length(trim(p_guesser)) < 1 then
+    return jsonb_build_object('ok', false, 'error', 'invalid_guesser');
+  end if;
+
+  select
+    catchmind_games.id,
+    catchmind_games.answer_text
+  into g
+  from public.catchmind_games
+  where catchmind_games.id = p_game_id;
+
+  if not found then
+    return jsonb_build_object('ok', false, 'error', 'not_found');
+  end if;
+
+  norm_guess := lower(trim(p_guess));
+  norm_answer := lower(trim(g.answer_text));
+  correct := (norm_guess = norm_answer);
+
+  insert into public.catchmind_guesses (
+    game_id,
+    guesser_display_name,
+    guess_text,
+    is_correct
+  )
+  values (
+    p_game_id,
+    trim(p_guesser),
+    case when correct then '' else trim(p_guess) end,
+    correct
+  );
+
+  if correct then
+    return jsonb_build_object('ok', true, 'correct', true);
+  end if;
+
+  return jsonb_build_object('ok', true, 'correct', false);
+end;
+$$;
+
+grant execute on function public.catchmind_submit_guess(uuid, text, text) to anon, authenticated;

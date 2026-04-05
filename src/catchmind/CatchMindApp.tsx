@@ -21,6 +21,19 @@ import "./catchmind.css";
 
 const DISPLAY_NAME_KEY = "catchmind-display-name";
 
+/** 정답 제출 행만 넘어옴 — 닉 중복 제거(먼저 맞춘 순) */
+function uniqueSolverNames(rows: CatchmindGuessRow[]): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const x of rows) {
+    const n = x.guesser_display_name.trim();
+    if (!n || seen.has(n)) continue;
+    seen.add(n);
+    out.push(n);
+  }
+  return out;
+}
+
 function loadCatchmindDisplayName(): string {
   try {
     return localStorage.getItem(DISPLAY_NAME_KEY) ?? "";
@@ -112,12 +125,8 @@ export function CatchMindApp() {
           return;
         }
         setPlayGame(g);
-        if (g.status === "solved") {
-          const gs = await listGuessesForGame(gameId);
-          setGuesses(gs);
-        } else {
-          setGuesses([]);
-        }
+        const gs = await listGuessesForGame(gameId);
+        setGuesses(gs);
         setGuessDraft("");
         setScreen({ type: "play", gameId });
       } catch (e) {
@@ -156,9 +165,7 @@ export function CatchMindApp() {
         return;
       }
       if (res.correct) {
-        showToast(
-          res.alreadySolved ? "이미 풀린 문제입니다." : "정답입니다!",
-        );
+        showToast("정답이에요! 정답은 다른 분에게 공개되지 않아요.");
         const g = await getCatchmindGame(playGame.id);
         if (g) setPlayGame(g);
         const gs = await listGuessesForGame(playGame.id);
@@ -269,7 +276,7 @@ export function CatchMindApp() {
 
   if (screen.type === "lobby") {
     return (
-      <div className="catchmind">
+      <div className="catchmind catchmind--lobby">
         {toast && (
           <div className="catchmind-toast" role="status">
             {toast}
@@ -320,10 +327,11 @@ export function CatchMindApp() {
               hour: "2-digit",
               minute: "2-digit",
             });
+            const nSolvers = g.correct_solver_count ?? 0;
             const desc =
-              g.status === "solved"
-                ? `${g.solved_by_display_name ?? "누군가"}님이 맞힌 그림이에요.`
-                : `${g.author_display_name}님이 낸 문제 — 아직 안 풀렸어요.`;
+              nSolvers > 0
+                ? `${nSolvers}명이 맞혔어요. 아직인 분은 계속 도전해 보세요.`
+                : `${g.author_display_name}님의 문제 — 도전해 보세요.`;
             return (
               <li key={g.id}>
                 <button
@@ -341,12 +349,14 @@ export function CatchMindApp() {
                     />
                     <span
                       className={
-                        g.status === "solved"
-                          ? "catchmind-tag catchmind-tag--done catchmind-tag--float"
+                        nSolvers > 0 || g.status === "solved"
+                          ? "catchmind-tag catchmind-tag--warm catchmind-tag--float"
                           : "catchmind-tag catchmind-tag--open catchmind-tag--float"
                       }
                     >
-                      {g.status === "solved" ? "완료" : "진행중"}
+                      {nSolvers > 0 || g.status === "solved"
+                        ? "도전 중"
+                        : "진행중"}
                     </span>
                   </div>
                   <div className="catchmind-game-card-body">
@@ -377,7 +387,7 @@ export function CatchMindApp() {
 
   if (screen.type === "play" && playGame) {
     const imageUrl = getDrawingPublicUrl(playGame.drawing_storage_path);
-    const solved = playGame.status === "solved";
+    const solverNames = uniqueSolverNames(guesses);
     return (
       <div className="catchmind">
         {toast && (
@@ -403,63 +413,44 @@ export function CatchMindApp() {
             className="catchmind-draw-img"
           />
         </div>
-        {solved && (
-          <div className="catchmind-solved-banner">
-            <p>
-              정답: <strong>{playGame.answer_text ?? "—"}</strong>
+        <div className="catchmind-guess">
+          <label className="catchmind-label" htmlFor="guess-input">
+            정답 맞히기
+          </label>
+          <input
+            id="guess-input"
+            className="catchmind-input"
+            type="text"
+            autoComplete="off"
+            placeholder="제시어를 입력"
+            value={guessDraft}
+            onChange={(e) => setGuessDraft(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                void sendGuess();
+              }
+            }}
+          />
+          <button
+            type="button"
+            className="catchmind-primary"
+            disabled={loading}
+            onClick={() => void sendGuess()}
+          >
+            제출
+          </button>
+        </div>
+        {solverNames.length > 0 && (
+          <div className="catchmind-solver-list">
+            <h3 className="catchmind-subtitle">정답을 맞힌 사람</h3>
+            <p className="catchmind-solver-list-hint">
+              정답 단어는 공개되지 않아요. 아직인 분은 계속 풀어 주세요.
             </p>
-            {playGame.solved_by_display_name && (
-              <p className="catchmind-solver">
-                맞춤: {playGame.solved_by_display_name}
-              </p>
-            )}
-          </div>
-        )}
-        {!solved && (
-          <div className="catchmind-guess">
-            <label className="catchmind-label" htmlFor="guess-input">
-              정답 맞히기
-            </label>
-            <input
-              id="guess-input"
-              className="catchmind-input"
-              type="text"
-              autoComplete="off"
-              placeholder="제시어를 입력"
-              value={guessDraft}
-              onChange={(e) => setGuessDraft(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && !e.nativeEvent.isComposing) {
-                  void sendGuess();
-                }
-              }}
-            />
-            <button
-              type="button"
-              className="catchmind-primary"
-              disabled={loading}
-              onClick={() => void sendGuess()}
-            >
-              제출
-            </button>
-          </div>
-        )}
-        {solved && guesses.length > 0 && (
-          <div className="catchmind-guess-list">
-            <h3 className="catchmind-subtitle">제출된 정답</h3>
-            <ol>
-              {guesses.map((x) => (
-                <li key={x.id}>
-                  <span className="catchmind-guess-name">
-                    {x.guesser_display_name}
-                  </span>
-                  <span className="catchmind-guess-text">{x.guess_text}</span>
-                  {x.is_correct && (
-                    <span className="catchmind-correct-mark">O</span>
-                  )}
-                </li>
+            <ul className="catchmind-solver-names">
+              {solverNames.map((name) => (
+                <li key={name}>{name}</li>
               ))}
-            </ol>
+            </ul>
           </div>
         )}
       </div>
@@ -514,28 +505,14 @@ export function CatchMindApp() {
 
   if (screen.type === "create-draw") {
     return (
-      <div className="catchmind">
+      <div className="catchmind catchmind--draw-screen">
         {toast && (
           <div className="catchmind-toast" role="status">
             {toast}
           </div>
         )}
-        <button
-          type="button"
-          className="catchmind-back"
-          onClick={() => {
-            setCreateAnswerDraft(screen.answer);
-            setScreen({ type: "create-prompt" });
-          }}
-        >
-          ← 제시어
-        </button>
-        <h2 className="catchmind-title">그림 그리기</h2>
-        <p className="catchmind-lead">
-          정답은 공개되지 않아요. 그린 뒤 생성하면 퀴즈로 올라갑니다.
-        </p>
-        <p className="catchmind-answer-hint">
-          제시어: <strong>{screen.answer}</strong>
+        <p className="catchmind-draw-prompt" aria-label="제시어">
+          <strong>{screen.answer}</strong>
         </p>
         <DrawingCanvas canvasRef={canvasRef} className="catchmind-canvas" />
         <div className="catchmind-draw-actions">

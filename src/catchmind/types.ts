@@ -8,8 +8,10 @@ export type CatchmindGameRow = {
   status: CatchmindGameStatus;
   solved_by_display_name: string | null;
   solved_at: string | null;
-  /** `catchmind_list_games` / `catchmind_get_game` 전용 — 풀리기 전에는 항상 null */
+  /** API에서 항상 비공개(null). DB 스키마 호환용 필드 */
   answer_text: string | null;
+  /** 정답을 맞춘 제출 수(행 기준). 누구나 계속 도전 가능 */
+  correct_solver_count?: number;
 };
 
 export type CatchmindGuessRow = {

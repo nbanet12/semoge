@@ -67,9 +67,6 @@ export type SubmitGuessResult =
   | {
       ok: true;
       correct: boolean;
-      alreadySolved?: boolean;
-      answer?: string;
-      solvedBy?: string | null;
     }
   | { ok: false; error: string };
 
@@ -91,25 +88,8 @@ export async function submitCatchmindGuess(params: {
       typeof row?.error === "string" ? row.error : "submit_failed";
     return { ok: false, error: err };
   }
-  const answer = typeof row.answer === "string" ? row.answer : undefined;
-  const solvedBy =
-    typeof row.solved_by === "string" ? row.solved_by : undefined;
-  if (row.already_solved === true) {
-    return {
-      ok: true,
-      correct: true,
-      alreadySolved: true,
-      answer,
-      solvedBy: solvedBy ?? null,
-    };
-  }
   if (row.correct === true) {
-    return {
-      ok: true,
-      correct: true,
-      answer,
-      solvedBy: solvedBy ?? params.guesserDisplayName,
-    };
+    return { ok: true, correct: true };
   }
   return { ok: true, correct: false };
 }

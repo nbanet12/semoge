@@ -46,18 +46,13 @@ create policy "catchmind_games_no_update"
   to anon, authenticated
   using (false);
 
--- 풀린 방의 추측만 열람
+-- 정답 맞춘 행만 열람 (오답·제출 내용은 숨김, 정답 단어는 RPC에도 없음)
 drop policy if exists "catchmind_guesses_select" on public.catchmind_guesses;
-create policy "catchmind_guesses_select"
+drop policy if exists "catchmind_guesses_select_correct_only" on public.catchmind_guesses;
+create policy "catchmind_guesses_select_correct_only"
   on public.catchmind_guesses for select
   to anon, authenticated
-  using (
-    exists (
-      select 1 from public.catchmind_games cg
-      where cg.id = catchmind_guesses.game_id
-        and cg.status = 'solved'
-    )
-  );
+  using (is_correct = true);
 
 -- 클라이언트에서 직접 insert 금지 — RPC만 사용
 drop policy if exists "catchmind_guesses_insert_deny" on public.catchmind_guesses;
@@ -66,7 +61,10 @@ create policy "catchmind_guesses_insert_deny"
   to anon, authenticated
   with check (false);
 
--- 목록 (미해결 시 answer_text는 null)
+-- 목록 (answer_text는 클라이언트에 공개하지 않음)
+drop function if exists public.catchmind_list_games();
+drop function if exists public.catchmind_get_game(uuid);
+
 create or replace function public.catchmind_list_games()
 returns table (
   id uuid,
@@ -76,7 +74,8 @@ returns table (
   status text,
   solved_by_display_name text,
   solved_at timestamptz,
-  answer_text text
+  answer_text text,
+  correct_solver_count integer
 )
 language sql
 security definer
@@ -91,7 +90,16 @@ as $$
     g.status,
     g.solved_by_display_name,
     g.solved_at,
-    case when g.status = 'solved' then g.answer_text else null end
+    null::text as answer_text,
+    coalesce(
+      (
+        select count(*)::integer
+        from public.catchmind_guesses cg
+        where cg.game_id = g.id
+          and cg.is_correct
+      ),
+      0
+    ) as correct_solver_count
   from public.catchmind_games g
   order by g.created_at desc;
 $$;
@@ -108,7 +116,8 @@ returns table (
   status text,
   solved_by_display_name text,
   solved_at timestamptz,
-  answer_text text
+  answer_text text,
+  correct_solver_count integer
 )
 language sql
 security definer
@@ -123,14 +132,23 @@ as $$
     g.status,
     g.solved_by_display_name,
     g.solved_at,
-    case when g.status = 'solved' then g.answer_text else null end
+    null::text as answer_text,
+    coalesce(
+      (
+        select count(*)::integer
+        from public.catchmind_guesses cg
+        where cg.game_id = g.id
+          and cg.is_correct
+      ),
+      0
+    ) as correct_solver_count
   from public.catchmind_games g
   where g.id = p_id;
 $$;
 
 grant execute on function public.catchmind_get_game(uuid) to anon, authenticated;
 
--- 추측 제출 (정답 비교는 서버에서만)
+-- 추측: 정답 비교는 서버만. 정답 단어는 응답·공개 없음. 누구나 계속 제출 가능.
 create or replace function public.catchmind_submit_guess(
   p_game_id uuid,
   p_guesser text,
@@ -153,13 +171,10 @@ begin
 
   select
     catchmind_games.id,
-    catchmind_games.status,
-    catchmind_games.answer_text,
-    catchmind_games.solved_by_display_name
+    catchmind_games.answer_text
   into g
   from public.catchmind_games
-  where catchmind_games.id = p_game_id
-  for update;
+  where catchmind_games.id = p_game_id;
 
   if not found then
     return jsonb_build_object('ok', false, 'error', 'not_found');
@@ -178,32 +193,12 @@ begin
   values (
     p_game_id,
     trim(p_guesser),
-    trim(p_guess),
+    case when correct then '' else trim(p_guess) end,
     correct
   );
 
-  if g.status = 'solved' then
-    return jsonb_build_object(
-      'ok', true,
-      'already_solved', true,
-      'answer', g.answer_text,
-      'solved_by', g.solved_by_display_name
-    );
-  end if;
-
   if correct then
-    update public.catchmind_games
-    set
-      status = 'solved',
-      solved_by_display_name = trim(p_guesser),
-      solved_at = now()
-    where public.catchmind_games.id = p_game_id;
-    return jsonb_build_object(
-      'ok', true,
-      'correct', true,
-      'answer', g.answer_text,
-      'solved_by', trim(p_guesser)
-    );
+    return jsonb_build_object('ok', true, 'correct', true);
   end if;
 
   return jsonb_build_object('ok', true, 'correct', false);
