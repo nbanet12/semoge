@@ -12,6 +12,12 @@ export type CatchmindGameRow = {
   answer_text: string | null;
   /** 정답을 맞춘 제출 수(행 기준). 누구나 계속 도전 가능 */
   correct_solver_count?: number;
+  /** 목록 RPC: 힌트 문구 유무(본문은 비공개) */
+  has_hint?: boolean;
+  /** 단건 RPC: 출제자가 남긴 힌트(없으면 null) */
+  hint_text?: string | null;
+  /** 단건 RPC: 정답 trim 기준 글자 수(본문 비공개) */
+  answer_length?: number;
 };
 
 export type CatchmindGuessRow = {

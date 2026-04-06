@@ -7,6 +7,7 @@ create table if not exists public.catchmind_games (
   author_display_name text not null,
   answer_text text not null,
   drawing_storage_path text not null,
+  hint_text text,
   status text not null default 'open' check (status in ('open', 'solved')),
   solved_by_display_name text,
   solved_at timestamptz
@@ -75,7 +76,8 @@ returns table (
   solved_by_display_name text,
   solved_at timestamptz,
   answer_text text,
-  correct_solver_count integer
+  correct_solver_count integer,
+  has_hint boolean
 )
 language sql
 security definer
@@ -99,7 +101,8 @@ as $$
           and cg.is_correct
       ),
       0
-    ) as correct_solver_count
+    ) as correct_solver_count,
+    (coalesce(trim(g.hint_text), '') <> '') as has_hint
   from public.catchmind_games g
   order by g.created_at desc;
 $$;
@@ -117,7 +120,9 @@ returns table (
   solved_by_display_name text,
   solved_at timestamptz,
   answer_text text,
-  correct_solver_count integer
+  correct_solver_count integer,
+  hint_text text,
+  answer_length integer
 )
 language sql
 security definer
@@ -141,7 +146,9 @@ as $$
           and cg.is_correct
       ),
       0
-    ) as correct_solver_count
+    ) as correct_solver_count,
+    nullif(trim(g.hint_text), '') as hint_text,
+    char_length(trim(g.answer_text))::integer as answer_length
   from public.catchmind_games g
   where g.id = p_id;
 $$;

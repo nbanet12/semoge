@@ -51,13 +51,17 @@ export async function createCatchmindGame(params: {
   authorDisplayName: string;
   answerText: string;
   drawingStoragePath: string;
+  /** 선택. 비우면 저장하지 않음 */
+  hintText?: string;
 }): Promise<void> {
   const sb = getSupabase();
+  const hint = params.hintText?.trim();
   const { error } = await sb.from("catchmind_games").insert({
     id: params.id,
     author_display_name: params.authorDisplayName,
     answer_text: params.answerText.trim(),
     drawing_storage_path: params.drawingStoragePath,
+    ...(hint ? { hint_text: hint } : {}),
     status: "open",
   });
   if (error) throw error;

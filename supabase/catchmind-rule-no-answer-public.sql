@@ -3,6 +3,9 @@
 --
 -- PostgreSQL: OUT/returns table 컬럼이 바뀌면 CREATE OR REPLACE 불가 → 기존 함수 삭제 후 재생성.
 
+alter table public.catchmind_games
+  add column if not exists hint_text text;
+
 drop function if exists public.catchmind_list_games();
 drop function if exists public.catchmind_get_game(uuid);
 
@@ -25,7 +28,8 @@ returns table (
   solved_by_display_name text,
   solved_at timestamptz,
   answer_text text,
-  correct_solver_count integer
+  correct_solver_count integer,
+  has_hint boolean
 )
 language sql
 security definer
@@ -49,7 +53,8 @@ as $$
           and cg.is_correct
       ),
       0
-    ) as correct_solver_count
+    ) as correct_solver_count,
+    (coalesce(trim(g.hint_text), '') <> '') as has_hint
   from public.catchmind_games g
   order by g.created_at desc;
 $$;
@@ -67,7 +72,9 @@ returns table (
   solved_by_display_name text,
   solved_at timestamptz,
   answer_text text,
-  correct_solver_count integer
+  correct_solver_count integer,
+  hint_text text,
+  answer_length integer
 )
 language sql
 security definer
@@ -91,7 +98,9 @@ as $$
           and cg.is_correct
       ),
       0
-    ) as correct_solver_count
+    ) as correct_solver_count,
+    nullif(trim(g.hint_text), '') as hint_text,
+    char_length(trim(g.answer_text))::integer as answer_length
   from public.catchmind_games g
   where g.id = p_id;
 $$;

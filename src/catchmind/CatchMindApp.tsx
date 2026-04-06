@@ -84,7 +84,7 @@ type CatchMindContextValue = {
   pickNickname: (name: string) => void;
   loadPlaySession: (gameId: string) => Promise<void>;
   sendGuess: () => Promise<void>;
-  publishDrawing: (answer: string) => Promise<void>;
+  publishDrawing: (answer: string, hint?: string) => Promise<void>;
   canvasRef: MutableRefObject<HTMLCanvasElement | null>;
   drawingHistoryRef: MutableRefObject<DrawingHistoryApi | null>;
 };
@@ -250,7 +250,7 @@ function CatchMindShell(): ReactNode {
   ]);
 
   const publishDrawing = useCallback(
-    async (answer: string) => {
+    async (answer: string, hint?: string) => {
       if (!configured) return;
       const trimmed = answer.trim();
       if (!trimmed) {
@@ -270,11 +270,13 @@ function CatchMindShell(): ReactNode {
         const blob = await canvasToImageBlob(canvas);
         const gameId = issueNewPlayerId();
         const path = await uploadDrawing(gameId, blob);
+        const hintTrim = hint?.trim();
         await createCatchmindGame({
           id: gameId,
           authorDisplayName: author,
           answerText: trimmed,
           drawingStoragePath: path,
+          ...(hintTrim ? { hintText: hintTrim } : {}),
         });
         showToast("퀴즈가 올라갔어요!");
         navigate("/catchmind/lobby", { replace: true });
@@ -470,6 +472,9 @@ function CatchMindLobby(): ReactNode {
                     >
                       {dateStr}
                     </time>
+                    {g.has_hint ? (
+                      <span className="catchmind-hint-pill">힌트</span>
+                    ) : null}
                   </div>
                   <p className="catchmind-game-card-desc">{desc}</p>
                 </div>
@@ -495,11 +500,16 @@ function CatchMindPlay(): ReactNode {
     loadPlaySession,
     sendGuess,
   } = useCatchMind();
+  const [hintRevealed, setHintRevealed] = useState(false);
 
   useEffect(() => {
     if (!gameId) return;
     void loadPlaySession(gameId);
   }, [gameId, loadPlaySession]);
+
+  useEffect(() => {
+    setHintRevealed(false);
+  }, [gameId]);
 
   if (!gameId) {
     return <Navigate to="/catchmind/lobby" replace />;
@@ -520,6 +530,12 @@ function CatchMindPlay(): ReactNode {
 
   const imageUrl = getDrawingPublicUrl(playGame.drawing_storage_path);
   const solverNames = uniqueSolverNames(guesses);
+  const hintPlain = (playGame.hint_text ?? "").trim();
+  const hasHint = hintPlain.length > 0;
+  const answerLen =
+    typeof playGame.answer_length === "number" && playGame.answer_length > 0
+      ? playGame.answer_length
+      : null;
 
   return (
     <div className="catchmind">
@@ -542,16 +558,47 @@ function CatchMindPlay(): ReactNode {
             className="catchmind-draw-img"
           />
         </div>
+        {hasHint && (
+          <div className="catchmind-hint-block">
+            <p className="catchmind-label">힌트</p>
+            {!hintRevealed ? (
+              <button
+                type="button"
+                className="catchmind-hint-mosaic"
+                aria-expanded={false}
+                onClick={() => setHintRevealed(true)}
+              >
+                <span className="catchmind-hint-mosaic-visual" aria-hidden />
+                <span className="catchmind-hint-mosaic-label">
+                  탭해서 힌트 보기
+                </span>
+              </button>
+            ) : (
+              <p
+                className="catchmind-hint-revealed"
+                aria-live="polite"
+              >
+                {hintPlain}
+              </p>
+            )}
+          </div>
+        )}
         <div className="catchmind-guess">
-          <label className="catchmind-label" htmlFor="guess-input">
-            정답 맞히기
-          </label>
+          {answerLen !== null && (
+            <p className="catchmind-answer-length" aria-live="polite">
+              정답은 <strong>{answerLen}</strong>글자예요.
+            </p>
+          )}
           <input
             id="guess-input"
             className="catchmind-input"
             type="text"
             autoComplete="off"
-            placeholder="제시어를 입력"
+            placeholder={
+              answerLen !== null
+                ? `제시어를 입력 (${answerLen}글자)`
+                : "제시어를 입력"
+            }
             value={guessDraft}
             onChange={(e) => setGuessDraft(e.target.value)}
             onKeyDown={(e) => {
@@ -590,6 +637,7 @@ function CatchMindCreatePrompt(): ReactNode {
   const navigate = useNavigate();
   const { toast, createAnswerDraft, setCreateAnswerDraft, showToast } =
     useCatchMind();
+  const [hintDraft, setHintDraft] = useState("");
 
   return (
     <div className="catchmind">
@@ -617,6 +665,18 @@ function CatchMindCreatePrompt(): ReactNode {
         value={createAnswerDraft}
         onChange={(e) => setCreateAnswerDraft(e.target.value)}
       />
+      <label className="catchmind-label catchmind-label--spaced" htmlFor="hint-draft">
+        힌트 (선택)
+      </label>
+      <input
+        id="hint-draft"
+        className="catchmind-input catchmind-input--block"
+        type="text"
+        maxLength={120}
+        placeholder="어려울 때를 위한 짧은 힌트 — 비워도 됩니다"
+        value={hintDraft}
+        onChange={(e) => setHintDraft(e.target.value)}
+      />
       <button
         type="button"
         className="catchmind-primary catchmind-primary--full"
@@ -626,8 +686,12 @@ function CatchMindCreatePrompt(): ReactNode {
             showToast("제시어를 입력해 주세요.");
             return;
           }
-          navigate("/catchmind/new/draw", { state: { answer: t } });
+          const h = hintDraft.trim();
+          navigate("/catchmind/new/draw", {
+            state: { answer: t, ...(h ? { hint: h } : {}) },
+          });
           setCreateAnswerDraft("");
+          setHintDraft("");
         }}
       >
         그리기로 이동
@@ -641,8 +705,12 @@ function CatchMindCreateDraw(): ReactNode {
   const location = useLocation();
   const { toast, publishDrawing, canvasRef, drawingHistoryRef, loading } =
     useCatchMind();
-  const answer =
-    (location.state as { answer?: string } | null | undefined)?.answer ?? "";
+  const navState = location.state as
+    | { answer?: string; hint?: string }
+    | null
+    | undefined;
+  const answer = navState?.answer ?? "";
+  const hint = navState?.hint?.trim() ?? "";
 
   if (!answer.trim()) {
     return <Navigate to="/catchmind/new" replace />;
@@ -665,6 +733,11 @@ function CatchMindCreateDraw(): ReactNode {
       <p className="catchmind-draw-prompt" aria-label="제시어">
         <strong>{answer}</strong>
       </p>
+      {hint ? (
+        <p className="catchmind-draw-hint-note">
+          힌트: <span>{hint}</span>
+        </p>
+      ) : null}
       <DrawingCanvas
         canvasRef={canvasRef}
         className="catchmind-canvas"
@@ -683,7 +756,9 @@ function CatchMindCreateDraw(): ReactNode {
           type="button"
           className="catchmind-primary"
           disabled={loading}
-          onClick={() => void publishDrawing(answer)}
+          onClick={() =>
+            void publishDrawing(answer, hint || undefined)
+          }
         >
           생성
         </button>
