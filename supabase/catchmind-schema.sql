@@ -8,6 +8,7 @@ create table if not exists public.catchmind_games (
   answer_text text not null,
   drawing_storage_path text not null,
   hint_text text,
+  author_delete_password text,
   status text not null default 'open' check (status in ('open', 'solved')),
   solved_by_display_name text,
   solved_at timestamptz
@@ -64,9 +65,10 @@ create policy "catchmind_guesses_insert_deny"
 
 -- 목록 (answer_text는 클라이언트에 공개하지 않음)
 drop function if exists public.catchmind_list_games();
+drop function if exists public.catchmind_list_games(text);
 drop function if exists public.catchmind_get_game(uuid);
 
-create or replace function public.catchmind_list_games()
+create or replace function public.catchmind_list_games(p_viewer text default null)
 returns table (
   id uuid,
   created_at timestamptz,
@@ -77,7 +79,8 @@ returns table (
   solved_at timestamptz,
   answer_text text,
   correct_solver_count integer,
-  has_hint boolean
+  has_hint boolean,
+  viewer_has_solved boolean
 )
 language sql
 security definer
@@ -102,12 +105,22 @@ as $$
       ),
       0
     ) as correct_solver_count,
-    (coalesce(trim(g.hint_text), '') <> '') as has_hint
+    (coalesce(trim(g.hint_text), '') <> '') as has_hint,
+    (
+      coalesce(trim(p_viewer), '') <> ''
+      and exists (
+        select 1
+        from public.catchmind_guesses cg
+        where cg.game_id = g.id
+          and cg.is_correct
+          and trim(cg.guesser_display_name) = trim(p_viewer)
+      )
+    ) as viewer_has_solved
   from public.catchmind_games g
   order by g.created_at desc;
 $$;
 
-grant execute on function public.catchmind_list_games() to anon, authenticated;
+grant execute on function public.catchmind_list_games(text) to anon, authenticated;
 
 -- 단건
 create or replace function public.catchmind_get_game(p_id uuid)
@@ -122,7 +135,8 @@ returns table (
   answer_text text,
   correct_solver_count integer,
   hint_text text,
-  answer_length integer
+  answer_length integer,
+  requires_delete_password boolean
 )
 language sql
 security definer
@@ -148,12 +162,68 @@ as $$
       0
     ) as correct_solver_count,
     nullif(trim(g.hint_text), '') as hint_text,
-    char_length(trim(g.answer_text))::integer as answer_length
+    char_length(trim(g.answer_text))::integer as answer_length,
+    (coalesce(trim(g.author_delete_password), '') <> '') as requires_delete_password
   from public.catchmind_games g
   where g.id = p_id;
 $$;
 
 grant execute on function public.catchmind_get_game(uuid) to anon, authenticated;
+
+-- 출제자(동일 닉네임)만 삭제. 비밀번호가 있으면 일치해야 함(없으면 기존 데이터와 동일하게 닉만으로 삭제).
+drop function if exists public.catchmind_delete_game(uuid, text, text);
+create or replace function public.catchmind_delete_game(
+  p_game_id uuid,
+  p_author_display_name text,
+  p_password text
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  g record;
+  expected text;
+  provided text;
+begin
+  if p_author_display_name is null or length(trim(p_author_display_name)) < 1 then
+    return jsonb_build_object('ok', false, 'error', 'invalid_author');
+  end if;
+
+  select
+    catchmind_games.id,
+    catchmind_games.author_display_name,
+    catchmind_games.author_delete_password
+  into g
+  from public.catchmind_games
+  where catchmind_games.id = p_game_id;
+
+  if not found then
+    return jsonb_build_object('ok', false, 'error', 'not_found');
+  end if;
+
+  if trim(g.author_display_name) is distinct from trim(p_author_display_name) then
+    return jsonb_build_object('ok', false, 'error', 'forbidden');
+  end if;
+
+  expected := nullif(trim(g.author_delete_password), '');
+  if expected is null then
+    delete from public.catchmind_games where id = p_game_id;
+    return jsonb_build_object('ok', true);
+  end if;
+
+  provided := nullif(trim(p_password), '');
+  if provided is null or provided is distinct from expected then
+    return jsonb_build_object('ok', false, 'error', 'bad_password');
+  end if;
+
+  delete from public.catchmind_games where id = p_game_id;
+  return jsonb_build_object('ok', true);
+end;
+$$;
+
+grant execute on function public.catchmind_delete_game(uuid, text, text) to anon, authenticated;
 
 -- 추측: 정답 비교는 서버만. 정답 단어는 응답·공개 없음. 누구나 계속 제출 가능.
 create or replace function public.catchmind_submit_guess(

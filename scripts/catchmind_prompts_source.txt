@@ -1,0 +1,2 @@
+# 캐치마인드 제시어 후보 (꼬들 answer_words와 별도)
+# 한 줄에 한 단어, 2~6 음절 완성형 한글만 catchmind_prompts.json 에 들어갑니다.

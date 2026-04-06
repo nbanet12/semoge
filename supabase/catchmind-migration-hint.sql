@@ -5,9 +5,10 @@ alter table public.catchmind_games
   add column if not exists hint_text text;
 
 drop function if exists public.catchmind_list_games();
+drop function if exists public.catchmind_list_games(text);
 drop function if exists public.catchmind_get_game(uuid);
 
-create or replace function public.catchmind_list_games()
+create or replace function public.catchmind_list_games(p_viewer text default null)
 returns table (
   id uuid,
   created_at timestamptz,
@@ -18,7 +19,8 @@ returns table (
   solved_at timestamptz,
   answer_text text,
   correct_solver_count integer,
-  has_hint boolean
+  has_hint boolean,
+  viewer_has_solved boolean
 )
 language sql
 security definer
@@ -43,12 +45,22 @@ as $$
       ),
       0
     ) as correct_solver_count,
-    (coalesce(trim(g.hint_text), '') <> '') as has_hint
+    (coalesce(trim(g.hint_text), '') <> '') as has_hint,
+    (
+      coalesce(trim(p_viewer), '') <> ''
+      and exists (
+        select 1
+        from public.catchmind_guesses cg
+        where cg.game_id = g.id
+          and cg.is_correct
+          and trim(cg.guesser_display_name) = trim(p_viewer)
+      )
+    ) as viewer_has_solved
   from public.catchmind_games g
   order by g.created_at desc;
 $$;
 
-grant execute on function public.catchmind_list_games() to anon, authenticated;
+grant execute on function public.catchmind_list_games(text) to anon, authenticated;
 
 create or replace function public.catchmind_get_game(p_id uuid)
 returns table (

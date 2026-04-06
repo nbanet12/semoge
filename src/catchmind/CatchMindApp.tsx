@@ -5,8 +5,10 @@ import {
   useEffect,
   useRef,
   useState,
+  type Dispatch,
   type MutableRefObject,
   type ReactNode,
+  type SetStateAction,
 } from "react";
 import {
   Navigate,
@@ -26,13 +28,19 @@ import {
 } from "./DrawingCanvas";
 import {
   createCatchmindGame,
+  deleteCatchmindGame,
   getCatchmindGame,
   getDrawingPublicUrl,
   listCatchmindGames,
   listGuessesForGame,
+  removeDrawingFromStorage,
   submitCatchmindGuess,
   uploadDrawing,
 } from "./catchmindApi";
+import {
+  getCatchmindPromptPool,
+  pickRandomPrompt,
+} from "./catchmindPromptPool";
 import { CATCHMIND_NICKNAMES } from "./nicknames";
 import type { CatchmindGameRow, CatchmindGuessRow } from "./types";
 import "./catchmind.css";
@@ -78,13 +86,17 @@ type CatchMindContextValue = {
   guessDraft: string;
   setGuessDraft: (v: string) => void;
   createAnswerDraft: string;
-  setCreateAnswerDraft: (v: string) => void;
+  setCreateAnswerDraft: Dispatch<SetStateAction<string>>;
   showToast: (msg: string) => void;
   refreshLobby: () => Promise<void>;
   pickNickname: (name: string) => void;
   loadPlaySession: (gameId: string) => Promise<void>;
   sendGuess: () => Promise<void>;
-  publishDrawing: (answer: string, hint?: string) => Promise<void>;
+  publishDrawing: (
+    answer: string,
+    hint?: string,
+    authorDeletePassword?: string,
+  ) => Promise<void>;
   canvasRef: MutableRefObject<HTMLCanvasElement | null>;
   drawingHistoryRef: MutableRefObject<DrawingHistoryApi | null>;
 };
@@ -142,7 +154,7 @@ function CatchMindShell(): ReactNode {
     if (!configured) return;
     setLoading(true);
     try {
-      const list = await listCatchmindGames();
+      const list = await listCatchmindGames(displayName.trim());
       setLobbyGames(list);
     } catch (e) {
       showToast(
@@ -151,7 +163,7 @@ function CatchMindShell(): ReactNode {
     } finally {
       setLoading(false);
     }
-  }, [configured, showToast]);
+  }, [configured, displayName, showToast]);
 
   useEffect(() => {
     if (!configured) return;
@@ -250,7 +262,7 @@ function CatchMindShell(): ReactNode {
   ]);
 
   const publishDrawing = useCallback(
-    async (answer: string, hint?: string) => {
+    async (answer: string, hint?: string, authorDeletePassword?: string) => {
       if (!configured) return;
       const trimmed = answer.trim();
       if (!trimmed) {
@@ -271,12 +283,14 @@ function CatchMindShell(): ReactNode {
         const gameId = issueNewPlayerId();
         const path = await uploadDrawing(gameId, blob);
         const hintTrim = hint?.trim();
+        const delTrim = authorDeletePassword?.trim();
         await createCatchmindGame({
           id: gameId,
           authorDisplayName: author,
           answerText: trimmed,
           drawingStoragePath: path,
           ...(hintTrim ? { hintText: hintTrim } : {}),
+          ...(delTrim ? { authorDeletePassword: delTrim } : {}),
         });
         showToast("퀴즈가 올라갔어요!");
         navigate("/catchmind/lobby", { replace: true });
@@ -427,8 +441,24 @@ function CatchMindLobby(): ReactNode {
             minute: "2-digit",
           });
           const nSolvers = g.correct_solver_count ?? 0;
-          const desc =
-            nSolvers > 0
+          const viewerSolved = g.viewer_has_solved === true;
+          const othersActive =
+            nSolvers > 0 || g.status === "solved";
+          const tagClass = viewerSolved
+            ? "catchmind-tag catchmind-tag--done catchmind-tag--float"
+            : othersActive
+              ? "catchmind-tag catchmind-tag--warm catchmind-tag--float"
+              : "catchmind-tag catchmind-tag--open catchmind-tag--float";
+          const tagLabel = viewerSolved
+            ? "완료"
+            : othersActive
+              ? "도전 중"
+              : "진행중";
+          const desc = viewerSolved
+            ? nSolvers > 1
+              ? `이미 맞혔어요. 지금은 ${nSolvers}명이 정답을 맞힌 상태예요.`
+              : "이미 맞혔어요. 그림을 다시 보려면 눌러 주세요."
+            : nSolvers > 0
               ? `${nSolvers}명이 맞혔어요. 아직인 분은 계속 도전해 보세요.`
               : `${g.author_display_name}님의 문제 — 도전해 보세요.`;
           return (
@@ -446,16 +476,8 @@ function CatchMindLobby(): ReactNode {
                     loading="lazy"
                     decoding="async"
                   />
-                  <span
-                    className={
-                      nSolvers > 0 || g.status === "solved"
-                        ? "catchmind-tag catchmind-tag--warm catchmind-tag--float"
-                        : "catchmind-tag catchmind-tag--open catchmind-tag--float"
-                    }
-                  >
-                    {nSolvers > 0 || g.status === "solved"
-                      ? "도전 중"
-                      : "진행중"}
+                  <span className={tagClass}>
+                    {tagLabel}
                   </span>
                 </div>
                 <div className="catchmind-game-card-body">
@@ -499,8 +521,14 @@ function CatchMindPlay(): ReactNode {
     setGuessDraft,
     loadPlaySession,
     sendGuess,
+    displayName,
+    showToast,
+    refreshLobby,
   } = useCatchMind();
   const [hintRevealed, setHintRevealed] = useState(false);
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deletePassModal, setDeletePassModal] = useState("");
+  const [deleting, setDeleting] = useState(false);
 
   useEffect(() => {
     if (!gameId) return;
@@ -536,12 +564,127 @@ function CatchMindPlay(): ReactNode {
     typeof playGame.answer_length === "number" && playGame.answer_length > 0
       ? playGame.answer_length
       : null;
+  const me = displayName.trim();
+  const iSolved = me
+    ? guesses.some((g) => g.guesser_display_name.trim() === me)
+    : false;
+  const isAuthor =
+    me.length > 0 &&
+    playGame.author_display_name.trim() === me;
+  const needsPassToDelete = Boolean(playGame.requires_delete_password);
+
+  const runDeleteGame = async (password: string) => {
+    if (!me) {
+      showToast("닉네임을 먼저 선택해 주세요.");
+      return;
+    }
+    setDeleting(true);
+    try {
+      const path = playGame.drawing_storage_path;
+      const res = await deleteCatchmindGame({
+        gameId: playGame.id,
+        authorDisplayName: me,
+        password,
+      });
+      if (!res.ok) {
+        if (res.error === "bad_password") {
+          showToast("비밀번호가 맞지 않아요.");
+        } else if (res.error === "forbidden") {
+          showToast("출제자만 삭제할 수 있어요.");
+        } else if (res.error === "not_found") {
+          showToast("이미 삭제되었거나 없는 문제예요.");
+        } else {
+          showToast("삭제에 실패했습니다.");
+        }
+        return;
+      }
+      try {
+        await removeDrawingFromStorage(path);
+      } catch {
+        /* 스토리지 정리 실패는 무시 */
+      }
+      setDeleteOpen(false);
+      setDeletePassModal("");
+      showToast("문제를 삭제했어요.");
+      navigate("/catchmind/lobby");
+      void refreshLobby();
+    } catch (e) {
+      showToast(
+        e instanceof Error ? e.message : "삭제에 실패했습니다.",
+      );
+    } finally {
+      setDeleting(false);
+    }
+  };
+
+  const onTapDeleteProblem = () => {
+    if (needsPassToDelete) {
+      setDeletePassModal("");
+      setDeleteOpen(true);
+      return;
+    }
+    if (
+      typeof window !== "undefined" &&
+      !window.confirm("이 문제를 삭제할까요? 복구할 수 없어요.")
+    ) {
+      return;
+    }
+    void runDeleteGame("");
+  };
 
   return (
     <div className="catchmind">
       {toast && (
         <div className="catchmind-toast" role="status">
           {toast}
+        </div>
+      )}
+      {deleteOpen && (
+        <div
+          className="catchmind-modal-backdrop"
+          role="presentation"
+          onClick={() => !deleting && setDeleteOpen(false)}
+        >
+          <div
+            className="catchmind-modal"
+            role="dialog"
+            aria-labelledby="catchmind-delete-title"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h3 id="catchmind-delete-title" className="catchmind-modal-title">
+              문제 삭제
+            </h3>
+            <p className="catchmind-modal-lead">
+              출제 시 설정한 비밀번호를 입력해 주세요.
+            </p>
+            <input
+              className="catchmind-input catchmind-input--block"
+              type="password"
+              autoComplete="current-password"
+              placeholder="삭제용 비밀번호"
+              value={deletePassModal}
+              onChange={(e) => setDeletePassModal(e.target.value)}
+              disabled={deleting}
+            />
+            <div className="catchmind-modal-actions">
+              <button
+                type="button"
+                className="catchmind-secondary"
+                disabled={deleting}
+                onClick={() => setDeleteOpen(false)}
+              >
+                취소
+              </button>
+              <button
+                type="button"
+                className="catchmind-primary"
+                disabled={deleting}
+                onClick={() => void runDeleteGame(deletePassModal)}
+              >
+                삭제
+              </button>
+            </div>
+          </div>
         </div>
       )}
       <button
@@ -551,6 +694,23 @@ function CatchMindPlay(): ReactNode {
       >
         ← 목록
       </button>
+      {iSolved ? (
+        <p className="catchmind-solved-self" role="status">
+          정답을 맞혔어요
+        </p>
+      ) : null}
+      {isAuthor ? (
+        <div className="catchmind-author-actions">
+          <button
+            type="button"
+            className="catchmind-secondary catchmind-secondary--danger"
+            disabled={loading || deleting}
+            onClick={() => void onTapDeleteProblem()}
+          >
+            이 문제 삭제
+          </button>
+        </div>
+      ) : null}
         <div className="catchmind-draw-wrap">
           <img
             src={imageUrl}
@@ -584,6 +744,9 @@ function CatchMindPlay(): ReactNode {
           </div>
         )}
         <div className="catchmind-guess">
+          <label className="catchmind-label" htmlFor="guess-input">
+            정답 맞히기
+          </label>
           {answerLen !== null && (
             <p className="catchmind-answer-length" aria-live="polite">
               정답은 <strong>{answerLen}</strong>글자예요.
@@ -624,7 +787,12 @@ function CatchMindPlay(): ReactNode {
             </p>
             <ul className="catchmind-solver-names">
               {solverNames.map((name) => (
-                <li key={name}>{name}</li>
+                <li key={name}>
+                  {name}
+                  {me && name === me ? (
+                    <span className="catchmind-solver-you">맞혔어요</span>
+                  ) : null}
+                </li>
               ))}
             </ul>
           </div>
@@ -638,6 +806,30 @@ function CatchMindCreatePrompt(): ReactNode {
   const { toast, createAnswerDraft, setCreateAnswerDraft, showToast } =
     useCatchMind();
   const [hintDraft, setHintDraft] = useState("");
+  const [deletePassDraft, setDeletePassDraft] = useState("");
+  const [promptPoolLoading, setPromptPoolLoading] = useState(true);
+
+  useEffect(() => {
+    let cancelled = false;
+    setPromptPoolLoading(true);
+    void getCatchmindPromptPool().then((pool) => {
+      if (cancelled) return;
+      setPromptPoolLoading(false);
+      const p = pickRandomPrompt(pool);
+      setCreateAnswerDraft((prev) => (prev.trim() === "" && p ? p : prev));
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [setCreateAnswerDraft]);
+
+  const shuffleSuggestedPrompt = useCallback(() => {
+    void getCatchmindPromptPool().then((pool) => {
+      const next = pickRandomPrompt(pool, createAnswerDraft);
+      if (next) setCreateAnswerDraft(next);
+      else showToast("제시어 목록을 불러오지 못했습니다.");
+    });
+  }, [createAnswerDraft, setCreateAnswerDraft, showToast]);
 
   return (
     <div className="catchmind">
@@ -657,14 +849,33 @@ function CatchMindCreatePrompt(): ReactNode {
       <p className="catchmind-lead">
         다른 사람이 맞출 단어·구를 정해 주세요.
       </p>
-      <input
-        className="catchmind-input catchmind-input--block"
-        type="text"
-        maxLength={80}
-        placeholder="예: 초코파이"
-        value={createAnswerDraft}
-        onChange={(e) => setCreateAnswerDraft(e.target.value)}
-      />
+      <div className="catchmind-suggest-row">
+        <input
+          id="answer-draft"
+          className="catchmind-input catchmind-suggest-input"
+          type="text"
+          maxLength={80}
+          placeholder={
+            promptPoolLoading ? "제시어 불러오는 중…" : "예: 초코파이"
+          }
+          value={createAnswerDraft}
+          onChange={(e) => setCreateAnswerDraft(e.target.value)}
+          disabled={promptPoolLoading}
+        />
+        <button
+          type="button"
+          className="catchmind-suggest-shuffle"
+          title="다른 제시어"
+          aria-label="다른 제시어 추천"
+          disabled={promptPoolLoading}
+          onClick={() => shuffleSuggestedPrompt()}
+        >
+          <span className="catchmind-suggest-shuffle-icon" aria-hidden>
+            ↻
+          </span>
+          <span className="catchmind-suggest-shuffle-label">다음</span>
+        </button>
+      </div>
       <label className="catchmind-label catchmind-label--spaced" htmlFor="hint-draft">
         힌트 (선택)
       </label>
@@ -677,6 +888,22 @@ function CatchMindCreatePrompt(): ReactNode {
         value={hintDraft}
         onChange={(e) => setHintDraft(e.target.value)}
       />
+      <label
+        className="catchmind-label catchmind-label--spaced"
+        htmlFor="delete-pass-draft"
+      >
+        삭제용 비밀번호 (선택)
+      </label>
+      <input
+        id="delete-pass-draft"
+        className="catchmind-input catchmind-input--block"
+        type="password"
+        maxLength={64}
+        autoComplete="new-password"
+        placeholder="나중에 이 문제만 지울 때 사용 · 비워두면 닉네임만으로 삭제"
+        value={deletePassDraft}
+        onChange={(e) => setDeletePassDraft(e.target.value)}
+      />
       <button
         type="button"
         className="catchmind-primary catchmind-primary--full"
@@ -687,11 +914,17 @@ function CatchMindCreatePrompt(): ReactNode {
             return;
           }
           const h = hintDraft.trim();
+          const d = deletePassDraft.trim();
           navigate("/catchmind/new/draw", {
-            state: { answer: t, ...(h ? { hint: h } : {}) },
+            state: {
+              answer: t,
+              ...(h ? { hint: h } : {}),
+              ...(d ? { deletePassword: d } : {}),
+            },
           });
           setCreateAnswerDraft("");
           setHintDraft("");
+          setDeletePassDraft("");
         }}
       >
         그리기로 이동
@@ -706,11 +939,12 @@ function CatchMindCreateDraw(): ReactNode {
   const { toast, publishDrawing, canvasRef, drawingHistoryRef, loading } =
     useCatchMind();
   const navState = location.state as
-    | { answer?: string; hint?: string }
+    | { answer?: string; hint?: string; deletePassword?: string }
     | null
     | undefined;
   const answer = navState?.answer ?? "";
   const hint = navState?.hint?.trim() ?? "";
+  const deletePassword = navState?.deletePassword?.trim() ?? "";
 
   if (!answer.trim()) {
     return <Navigate to="/catchmind/new" replace />;
@@ -757,7 +991,11 @@ function CatchMindCreateDraw(): ReactNode {
           className="catchmind-primary"
           disabled={loading}
           onClick={() =>
-            void publishDrawing(answer, hint || undefined)
+            void publishDrawing(
+              answer,
+              hint || undefined,
+              deletePassword || undefined,
+            )
           }
         >
           생성

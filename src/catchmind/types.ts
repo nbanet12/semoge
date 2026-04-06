@@ -14,10 +14,14 @@ export type CatchmindGameRow = {
   correct_solver_count?: number;
   /** 목록 RPC: 힌트 문구 유무(본문은 비공개) */
   has_hint?: boolean;
+  /** 목록 RPC: p_viewer(현재 닉네임)가 정답을 맞춘 적 있으면 true */
+  viewer_has_solved?: boolean;
   /** 단건 RPC: 출제자가 남긴 힌트(없으면 null) */
   hint_text?: string | null;
   /** 단건 RPC: 정답 trim 기준 글자 수(본문 비공개) */
   answer_length?: number;
+  /** 단건 RPC: 삭제 시 비밀번호 필요 여부(실제 비밀번호 값은 내려오지 않음) */
+  requires_delete_password?: boolean;
 };
 
 export type CatchmindGuessRow = {
