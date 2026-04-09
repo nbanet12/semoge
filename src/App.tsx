@@ -8,6 +8,7 @@ import {
 } from "react";
 import { Link, Route, Routes, useLocation } from "react-router-dom";
 import { CatchMindApp } from "./catchmind/CatchMindApp";
+import { LiarApp } from "./liar/LiarApp";
 import "./App.css";
 import {
   COLS,
@@ -74,6 +75,7 @@ function buildLoseShareText(streak: number): string {
 export default function App() {
   const location = useLocation();
   const catchmindTab = location.pathname.startsWith("/catchmind");
+  const liarTab = location.pathname.startsWith("/liar");
 
   const [{ session: initialSession }] = useState(() => ({
     session: loadRelaySession(),
@@ -330,7 +332,7 @@ export default function App() {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (catchmindTab) return;
+      if (catchmindTab || liarTab) return;
       if (profileModal !== null) return;
       if (ended) return;
       if (e.isComposing) return;
@@ -362,7 +364,7 @@ export default function App() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [addJamo, backspace, submit, ended, profileModal, catchmindTab]);
+  }, [addJamo, backspace, submit, ended, profileModal, catchmindTab, liarTab]);
 
   const kbdRows = useMemo(() => keyboardRows(), []);
 
@@ -428,12 +430,12 @@ export default function App() {
         <Link
           to="/"
           role="tab"
-          aria-selected={!catchmindTab}
+          aria-selected={!catchmindTab && !liarTab}
           className={
-            !catchmindTab ? "app-tab app-tab--active" : "app-tab"
+            !catchmindTab && !liarTab ? "app-tab app-tab--active" : "app-tab"
           }
         >
-          꼬들
+          꼬들 릴레이
         </Link>
         <Link
           to="/catchmind"
@@ -445,10 +447,21 @@ export default function App() {
         >
           캐치마인드
         </Link>
+        <Link
+          to="/liar"
+          role="tab"
+          aria-selected={liarTab}
+          className={
+            liarTab ? "app-tab app-tab--active" : "app-tab"
+          }
+        >
+          라이어 게임
+        </Link>
       </div>
 
       <Routes>
         <Route path="/catchmind/*" element={<CatchMindApp />} />
+        <Route path="/liar/*" element={<LiarApp />} />
         <Route
           path="/*"
           element={

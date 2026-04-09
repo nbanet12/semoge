@@ -1,6 +1,8 @@
 # GitLab Container Registry 사용 (프로젝트: 설정 → CI/CD → Container Registry)
 # self-hosted: CI_REGISTRY 등 변수는 GitLab이 자동 주입합니다.
 #
+# 빌드 대상: 루 Dockerfile(프런트+server.mjs)만. liar-server(Spring)는 레지스트리에 푸시하지 않음.
+#
 # Runner: Docker executor + docker-in-docker 또는 docker socket 마운트 필요
 #   dind 사용 시 프로젝트 변수: DOCKER_TLS_CERTDIR=""
 #   또는 Runner에 privileged: true (dind 서비스용)

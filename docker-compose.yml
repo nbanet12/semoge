@@ -3,6 +3,8 @@
 #
 # 앱 URL: http://localhost:4173/
 # 랭킹 JSON은 볼륨에 유지됩니다.
+#
+# 라이어 게임(liar-server Spring Boot)은 이 스택에 포함하지 않습니다. 프런트만 빌드·실행합니다.
 
 services:
   kkodle:

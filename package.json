@@ -10,7 +10,8 @@
     "start": "node server.mjs",
     "generate:answer-words": "python3 scripts/build_answer_words.py",
     "collect:catchmind-prompts": "python3 scripts/collect_catchmind_prompts.py file scripts/catchmind_prompts_source.txt",
-    "gen:catchmind-api-seeds": "python3 scripts/collect_catchmind_prompts.py gen-seeds"
+    "gen:catchmind-api-seeds": "python3 scripts/collect_catchmind_prompts.py gen-seeds",
+    "export:liar-keywords": "node scripts/export_liar_keywords.mjs"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.101.1",
