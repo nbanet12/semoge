@@ -1,5 +1,14 @@
 export type CatchmindGameStatus = "open" | "solved";
 
+export type CatchmindAuthorNoteKind = "comment" | "hint";
+
+export type CatchmindAuthorNote = {
+  id: string;
+  created_at: string;
+  kind: CatchmindAuthorNoteKind;
+  body: string;
+};
+
 export type CatchmindGameRow = {
   id: string;
   created_at: string;
@@ -22,6 +31,14 @@ export type CatchmindGameRow = {
   answer_length?: number;
   /** 단건 RPC: 삭제 시 비밀번호 필요 여부(실제 비밀번호 값은 내려오지 않음) */
   requires_delete_password?: boolean;
+  /** 붐업(추천) 수 */
+  boom_up_count?: number;
+  /** 붐따(비추천) 수 */
+  boom_dda_count?: number;
+  /** 현재 투표자(p_voter_id)의 선택 — 단건 get만 */
+  viewer_reaction?: "up" | "down" | null;
+  /** 출제자가 올린 댓글·추가 힌트 — 단건 get만 */
+  author_notes?: CatchmindAuthorNote[];
 };
 
 export type CatchmindGuessRow = {

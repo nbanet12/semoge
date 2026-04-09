@@ -2,7 +2,35 @@ import {
   CATCHMIND_BUCKET,
   getSupabase,
 } from "../lib/supabaseClient";
-import type { CatchmindGameRow, CatchmindGuessRow } from "./types";
+import type {
+  CatchmindAuthorNote,
+  CatchmindGameRow,
+  CatchmindGuessRow,
+} from "./types";
+
+function parseAuthorNotes(raw: unknown): CatchmindAuthorNote[] {
+  if (raw == null) return [];
+  if (!Array.isArray(raw)) return [];
+  const out: CatchmindAuthorNote[] = [];
+  for (const x of raw) {
+    if (!x || typeof x !== "object") continue;
+    const o = x as Record<string, unknown>;
+    const id = o.id != null ? String(o.id) : "";
+    const kind =
+      o.kind === "hint" || o.kind === "comment" ? o.kind : null;
+    const body = typeof o.body === "string" ? o.body : "";
+    const created_at =
+      typeof o.created_at === "string"
+        ? o.created_at
+        : o.created_at != null
+          ? String(o.created_at)
+          : "";
+    if (!id || !kind) continue;
+    out.push({ id, created_at, kind, body });
+  }
+  return out;
+}
+import { ensureCatchmindVoterId } from "./catchmindVoterId";
 
 export async function listCatchmindGames(
   viewerDisplayName?: string,
@@ -18,14 +46,50 @@ export async function listCatchmindGames(
 
 export async function getCatchmindGame(
   id: string,
+  voterId?: string | null,
 ): Promise<CatchmindGameRow | null> {
   const sb = getSupabase();
+  const vid =
+    voterId === undefined ? ensureCatchmindVoterId() : (voterId?.trim() || null);
   const { data, error } = await sb.rpc("catchmind_get_game", {
     p_id: id,
+    p_voter_id: vid && vid.length >= 10 ? vid : null,
   });
   if (error) throw error;
   const rows = (data ?? []) as CatchmindGameRow[];
-  return rows[0] ?? null;
+  const row = rows[0] ?? null;
+  if (!row) return null;
+  const rawNotes = (row as unknown as { author_notes?: unknown })
+    .author_notes;
+  return {
+    ...row,
+    author_notes: parseAuthorNotes(rawNotes),
+  };
+}
+
+export type SetCatchmindReactionResult =
+  | { ok: true }
+  | { ok: false; error: string };
+
+export async function setCatchmindReaction(params: {
+  gameId: string;
+  voterId: string;
+  vote: "up" | "down" | "none";
+}): Promise<SetCatchmindReactionResult> {
+  const sb = getSupabase();
+  const { data, error } = await sb.rpc("catchmind_set_reaction", {
+    p_game_id: params.gameId,
+    p_voter_id: params.voterId,
+    p_vote: params.vote,
+  });
+  if (error) throw error;
+  const row = data as Record<string, unknown> | null;
+  if (!row || row.ok !== true) {
+    const err =
+      typeof row?.error === "string" ? row.error : "reaction_failed";
+    return { ok: false, error: err };
+  }
+  return { ok: true };
 }
 
 export function getDrawingPublicUrl(storagePath: string): string {
@@ -74,6 +138,36 @@ export async function createCatchmindGame(params: {
     status: "open",
   });
   if (error) throw error;
+}
+
+export type PostCatchmindAuthorNoteResult =
+  | { ok: true }
+  | { ok: false; error: string };
+
+export async function postCatchmindAuthorNote(params: {
+  gameId: string;
+  authorDisplayName: string;
+  /** 출제 시 비밀번호를 넣었다면 동일 값 */
+  password?: string;
+  kind: "comment" | "hint";
+  body: string;
+}): Promise<PostCatchmindAuthorNoteResult> {
+  const sb = getSupabase();
+  const { data, error } = await sb.rpc("catchmind_author_post", {
+    p_game_id: params.gameId,
+    p_author_display_name: params.authorDisplayName,
+    p_password: params.password ?? "",
+    p_kind: params.kind,
+    p_body: params.body,
+  });
+  if (error) throw error;
+  const row = data as Record<string, unknown> | null;
+  if (!row || row.ok !== true) {
+    const err =
+      typeof row?.error === "string" ? row.error : "author_post_failed";
+    return { ok: false, error: err };
+  }
+  return { ok: true };
 }
 
 export type DeleteCatchmindGameResult =

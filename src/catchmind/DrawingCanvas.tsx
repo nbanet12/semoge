@@ -22,6 +22,14 @@ export const DRAW_BRUSH_COLORS: readonly string[] = [
   CANVAS_BG,
 ];
 
+const CUSTOM_BRUSH_SLOTS_KEY = "catchmind-brush-custom-slots";
+
+const DEFAULT_CUSTOM_BRUSH_SLOTS: readonly [string, string, string] = [
+  "#be4bdb",
+  "#20c997",
+  "#fd7e14",
+];
+
 /** 부모에서 `지우기` 등과 연동 — 캔버스 + 되돌리기 스택 초기화 */
 export type DrawingHistoryApi = {
   clearHistory: () => void;
@@ -32,6 +40,66 @@ export const BRUSH_WIDTH_MIN = 2;
 export const BRUSH_WIDTH_MAX = 14;
 export const BRUSH_WIDTH_DEFAULT = 4;
 export const BRUSH_WIDTH_STEP = 0.5;
+
+function normalizeHex(color: string): string {
+  let s = color.trim().toLowerCase();
+  if (!s.startsWith("#")) return s;
+  const body = s.slice(1);
+  if (
+    body.length === 3 &&
+    /^[0-9a-f]{3}$/.test(body)
+  ) {
+    return `#${body[0]}${body[0]}${body[1]}${body[1]}${body[2]}${body[2]}`;
+  }
+  if (body.length === 6 && /^[0-9a-f]{6}$/.test(body)) {
+    return `#${body}`;
+  }
+  return s;
+}
+
+function StrokeUndoGlyph() {
+  return (
+    <svg
+      className="catchmind-history-icon-svg"
+      width={22}
+      height={22}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={2}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden
+    >
+      <path d="M9 14L4 9l5-5" />
+      <path d="M4 9h12a6 6 0 0 1 6 6v0a6 6 0 0 1-6 6h-2" />
+    </svg>
+  );
+}
+
+function loadCustomBrushSlots(): [string, string, string] {
+  if (typeof localStorage === "undefined") {
+    return [...DEFAULT_CUSTOM_BRUSH_SLOTS];
+  }
+  try {
+    const raw = localStorage.getItem(CUSTOM_BRUSH_SLOTS_KEY);
+    if (!raw) return [...DEFAULT_CUSTOM_BRUSH_SLOTS];
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed) || parsed.length !== 3) {
+      return [...DEFAULT_CUSTOM_BRUSH_SLOTS];
+    }
+    const next: [string, string, string] = [...DEFAULT_CUSTOM_BRUSH_SLOTS];
+    for (let i = 0; i < 3; i++) {
+      const x = parsed[i];
+      if (typeof x !== "string") continue;
+      const n = normalizeHex(x);
+      if (/^#[0-9a-f]{6}$/.test(n)) next[i] = n;
+    }
+    return next;
+  } catch {
+    return [...DEFAULT_CUSTOM_BRUSH_SLOTS];
+  }
+}
 
 type RecordedStroke = {
   points: [number, number][];
@@ -119,16 +187,24 @@ export function DrawingCanvas({
   const brushCursorRingRef = useRef<HTMLDivElement | null>(null);
   const lastPointerClientRef = useRef<{ x: number; y: number } | null>(null);
   const strokesRef = useRef<RecordedStroke[]>([]);
-  const strokeColorRef = useRef<string>(DRAW_BRUSH_COLORS[0] ?? "#1a1a1b");
+  const redoStrokesRef = useRef<RecordedStroke[]>([]);
+  const initialHex = normalizeHex(
+    DRAW_BRUSH_COLORS[0] ?? "#1a1a1b",
+  );
+  const strokeColorRef = useRef<string>(initialHex);
   const penWidthRef = useRef<number>(BRUSH_WIDTH_DEFAULT);
   const eraserWidthRef = useRef<number>(BRUSH_WIDTH_DEFAULT);
   const isEraserRef = useRef(false);
-  const [selectedColor, setSelectedColor] = useState(() => strokeColorRef.current);
+  const [selectedColor, setSelectedColor] = useState(initialHex);
+  const [customSlots, setCustomSlots] = useState<[string, string, string]>(
+    loadCustomBrushSlots,
+  );
   const [penBrushWidth, setPenBrushWidth] = useState(BRUSH_WIDTH_DEFAULT);
   const [eraserBrushWidth, setEraserBrushWidth] = useState(BRUSH_WIDTH_DEFAULT);
   const [tool, setTool] = useState<"pen" | "eraser">("pen");
-  /** 되돌리기 버튼용 */
+  /** undo/redo 버튼 활성 여부 */
   const [strokeCount, setStrokeCount] = useState(0);
+  const [redoCount, setRedoCount] = useState(0);
 
   const setBothRefs = useCallback(
     (node: HTMLCanvasElement | null) => {
@@ -187,14 +263,27 @@ export function DrawingCanvas({
 
   const clearAllHistory = useCallback(() => {
     strokesRef.current = [];
+    redoStrokesRef.current = [];
     setStrokeCount(0);
+    setRedoCount(0);
     replayFromStrokes();
   }, [replayFromStrokes]);
 
   const undoLastStroke = useCallback(() => {
     if (strokesRef.current.length === 0) return;
-    strokesRef.current.pop();
+    const popped = strokesRef.current.pop()!;
+    redoStrokesRef.current.push(popped);
     setStrokeCount(strokesRef.current.length);
+    setRedoCount(redoStrokesRef.current.length);
+    replayFromStrokes();
+  }, [replayFromStrokes]);
+
+  const redoLastStroke = useCallback(() => {
+    if (redoStrokesRef.current.length === 0) return;
+    const restored = redoStrokesRef.current.pop()!;
+    strokesRef.current.push(restored);
+    setStrokeCount(strokesRef.current.length);
+    setRedoCount(redoStrokesRef.current.length);
     replayFromStrokes();
   }, [replayFromStrokes]);
 
@@ -244,7 +333,9 @@ export function DrawingCanvas({
 
   useEffect(() => {
     strokesRef.current = [];
+    redoStrokesRef.current = [];
     setStrokeCount(0);
+    setRedoCount(0);
     const canvas = localRef.current;
     if (!canvas) return;
     const ctx = canvas.getContext("2d");
@@ -336,6 +427,8 @@ export function DrawingCanvas({
             [a[0] + 0.06, a[1]],
           ];
         }
+        redoStrokesRef.current = [];
+        setRedoCount(0);
         strokesRef.current.push({
           ...currentStroke,
           points: pts,
@@ -368,11 +461,42 @@ export function DrawingCanvas({
   ]);
 
   const pickColor = useCallback((hex: string) => {
+    const n = normalizeHex(hex);
+    const use =
+      /^#[0-9a-f]{6}$/.test(n) ? n : normalizeHex(DRAW_BRUSH_COLORS[0]!);
     isEraserRef.current = false;
     setTool("pen");
-    strokeColorRef.current = hex;
-    setSelectedColor(hex);
+    strokeColorRef.current = use;
+    setSelectedColor(use);
   }, []);
+
+  const setCustomSlotColor = useCallback(
+    (slotIndex: number, hex: string) => {
+      const n = normalizeHex(hex);
+      const use = /^#[0-9a-f]{6}$/.test(n)
+        ? n
+        : DEFAULT_CUSTOM_BRUSH_SLOTS[slotIndex]!;
+      setCustomSlots((prev) => {
+        const next: [string, string, string] = [
+          prev[0],
+          prev[1],
+          prev[2],
+        ];
+        next[slotIndex] = use;
+        try {
+          localStorage.setItem(
+            CUSTOM_BRUSH_SLOTS_KEY,
+            JSON.stringify(next),
+          );
+        } catch {
+          /* quota */
+        }
+        return next;
+      });
+      pickColor(use);
+    },
+    [pickColor],
+  );
 
   const setPenTool = useCallback(() => {
     isEraserRef.current = false;
@@ -422,7 +546,11 @@ export function DrawingCanvas({
           }
         />
       </div>
-      <div className="catchmind-tool-row catchmind-tool-row--triple" role="toolbar" aria-label="펜·지우개·되돌리기">
+      <div
+        className="catchmind-tool-row catchmind-tool-row--double"
+        role="toolbar"
+        aria-label="펜·지우개"
+      >
         <button
           type="button"
           className={
@@ -448,48 +576,115 @@ export function DrawingCanvas({
         >
           지우개
         </button>
-        <button
-          type="button"
-          className="catchmind-tool-btn catchmind-tool-btn--undo"
-          aria-label="한 획 되돌리기"
-          disabled={strokeCount === 0}
-          onClick={undoLastStroke}
-        >
-          되돌리기
-        </button>
       </div>
       <div
         className="catchmind-color-bar"
         role="toolbar"
         aria-label="붓 색상"
       >
-        {DRAW_BRUSH_COLORS.map((hex) => (
-          <button
-            key={hex}
-            type="button"
-            className={[
-              "catchmind-swatch",
-              hex.toLowerCase() === CANVAS_BG.toLowerCase()
-                ? "catchmind-swatch--light"
-                : "",
-              tool === "pen" && selectedColor === hex
-                ? "catchmind-swatch--on"
-                : "",
-            ]
-              .filter(Boolean)
-              .join(" ")}
-            style={{ backgroundColor: hex }}
-            aria-label={
-              hex.toLowerCase() === CANVAS_BG.toLowerCase()
-                ? "흰색"
-                : "색상 선택"
-            }
-            aria-pressed={tool === "pen" && selectedColor === hex}
-            onClick={() => pickColor(hex)}
-          />
-        ))}
+        {DRAW_BRUSH_COLORS.map((hex) => {
+          const on =
+            tool === "pen" &&
+            normalizeHex(selectedColor) === normalizeHex(hex);
+          return (
+            <button
+              key={hex}
+              type="button"
+              className={[
+                "catchmind-swatch",
+                hex.toLowerCase() === CANVAS_BG.toLowerCase()
+                  ? "catchmind-swatch--light"
+                  : "",
+                on ? "catchmind-swatch--on" : "",
+              ]
+                .filter(Boolean)
+                .join(" ")}
+              style={{ backgroundColor: hex }}
+              aria-label={
+                hex.toLowerCase() === CANVAS_BG.toLowerCase()
+                  ? "흰색"
+                  : "색상 선택"
+              }
+              aria-pressed={on}
+              onClick={() => pickColor(hex)}
+            />
+          );
+        })}
+        {[0, 1, 2].map((slotIndex) => {
+          const hex = customSlots[slotIndex]!;
+          const on =
+            tool === "pen" &&
+            normalizeHex(selectedColor) === normalizeHex(hex);
+          return (
+            <div
+              key={slotIndex}
+              className="catchmind-custom-slot"
+              title={`내 색 ${slotIndex + 1} — 원 안쪽: 그 색으로 그리기, + : 팔레트`}
+            >
+              <button
+                type="button"
+                className={[
+                  "catchmind-swatch",
+                  hex.toLowerCase() === CANVAS_BG.toLowerCase()
+                    ? "catchmind-swatch--light"
+                    : "",
+                  on ? "catchmind-swatch--on" : "",
+                ]
+                  .filter(Boolean)
+                  .join(" ")}
+                style={{ backgroundColor: hex }}
+                aria-label={`저장된 색 ${slotIndex + 1}으로 그리기`}
+                aria-pressed={on}
+                onClick={() => pickColor(hex)}
+              />
+              <label
+                className="catchmind-custom-slot-edit"
+                title="이 슬롯 색 바꾸기"
+              >
+                <input
+                  type="color"
+                  className="catchmind-custom-slot-picker"
+                  value={hex}
+                  aria-label={`저장된 색 ${slotIndex + 1} 팔레트에서 지정`}
+                  onChange={(e) =>
+                    setCustomSlotColor(slotIndex, e.target.value)
+                  }
+                />
+                <span className="catchmind-custom-slot-edit-icon" aria-hidden>
+                  +
+                </span>
+              </label>
+            </div>
+          );
+        })}
       </div>
       <div ref={canvasShellRef} className="catchmind-canvas-shell">
+        <div
+          className="catchmind-canvas-history-tools"
+          role="toolbar"
+          aria-label="되돌리기·다시 실행"
+        >
+          <button
+            type="button"
+            className="catchmind-history-icon-btn"
+            aria-label="한 획 되돌리기"
+            disabled={strokeCount === 0}
+            onClick={undoLastStroke}
+          >
+            <StrokeUndoGlyph />
+          </button>
+          <button
+            type="button"
+            className="catchmind-history-icon-btn"
+            aria-label="한 획 다시 실행"
+            disabled={redoCount === 0}
+            onClick={redoLastStroke}
+          >
+            <span className="catchmind-history-icon-mirror" aria-hidden>
+              <StrokeUndoGlyph />
+            </span>
+          </button>
+        </div>
         <div
           ref={brushCursorRingRef}
           className="catchmind-brush-cursor"
