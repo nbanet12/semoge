@@ -11,9 +11,24 @@ npm run export:liar-keywords
 
 ## 실행
 
+Gradle(권장, 저장소에 `gradlew` 포함):
+
 ```bash
 cd liar-server
-mvn spring-boot-run
+./gradlew bootRun
+```
+
+또는 Maven:
+
+```bash
+cd liar-server
+mvn spring-boot:run
+```
+
+저장소 루트에서 한 번에(키워드 export + 서버):
+
+```bash
+./.run.sh
 ```
 
 기본 포트: **8080**
@@ -31,7 +46,8 @@ VITE_LIAR_API_URL=http://localhost:8080
 | 메서드 | 경로 | 설명 |
 |--------|------|------|
 | GET | `/api/liar/subjects` | 주제 목록 |
-| POST | `/api/liar/rooms` | 방 생성 (body: `displayName`, `playerId`) |
+| GET | `/api/liar/rooms` | 열린 방 목록 (`code`, `roomName`, `phase`, `playerCount`, `spectatorCount`) |
+| POST | `/api/liar/rooms` | 방 생성 (body: `displayName`, `playerId`, 선택 `roomName`) |
 | POST | `/api/liar/rooms/{code}/join` | 입장 (진행 중이면 관전) |
 | GET | `/api/liar/rooms/{code}?playerId=` | 상태 스냅샷 |
 | GET | `/api/liar/rooms/{code}/stream` | SSE (`tick` 이벤트) |

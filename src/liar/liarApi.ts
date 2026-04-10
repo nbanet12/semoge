@@ -1,4 +1,8 @@
-import type { CreateRoomResponse, LiarRoomSnapshot } from "./liarTypes";
+import type {
+  CreateRoomResponse,
+  LiarRoomSnapshot,
+  LiarRoomSummary,
+} from "./liarTypes";
 
 export function liarApiBase(): string {
   return (import.meta.env.VITE_LIAR_API_URL as string | undefined) ?? "http://localhost:8080";
@@ -20,9 +24,17 @@ export async function liarFetchSubjects(): Promise<string[]> {
   return res.json();
 }
 
+export async function liarListRooms(): Promise<LiarRoomSummary[]> {
+  const base = liarApiBase();
+  const res = await fetch(`${base}/api/liar/rooms`);
+  if (!res.ok) throw new Error(await parseErr(res));
+  return res.json();
+}
+
 export async function liarCreateRoom(params: {
   displayName: string;
   playerId: string;
+  roomName: string;
 }): Promise<CreateRoomResponse> {
   const base = liarApiBase();
   const res = await fetch(`${base}/api/liar/rooms`, {
@@ -31,6 +43,7 @@ export async function liarCreateRoom(params: {
     body: JSON.stringify({
       displayName: params.displayName,
       playerId: params.playerId,
+      roomName: params.roomName.trim() || undefined,
     }),
   });
   if (!res.ok) throw new Error(await parseErr(res));
@@ -124,6 +137,56 @@ export async function liarChat(params: {
     body: JSON.stringify({
       playerId: params.playerId,
       text: params.text,
+    }),
+  });
+  if (!res.ok) throw new Error(await parseErr(res));
+}
+
+export async function liarOpenDecisionVote(params: {
+  roomCode: string;
+  playerId: string;
+}): Promise<void> {
+  const base = liarApiBase();
+  const res = await fetch(
+    `${base}/api/liar/rooms/${params.roomCode}/open-decision-vote`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ playerId: params.playerId }),
+    },
+  );
+  if (!res.ok) throw new Error(await parseErr(res));
+}
+
+export async function liarDecisionVote(params: {
+  roomCode: string;
+  playerId: string;
+  choice: "MORE_SPEAK" | "END_GAME";
+}): Promise<void> {
+  const base = liarApiBase();
+  const res = await fetch(`${base}/api/liar/rooms/${params.roomCode}/decision-vote`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      playerId: params.playerId,
+      choice: params.choice,
+    }),
+  });
+  if (!res.ok) throw new Error(await parseErr(res));
+}
+
+export async function liarLiarVote(params: {
+  roomCode: string;
+  playerId: string;
+  targetPlayerId: string;
+}): Promise<void> {
+  const base = liarApiBase();
+  const res = await fetch(`${base}/api/liar/rooms/${params.roomCode}/liar-vote`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      playerId: params.playerId,
+      targetPlayerId: params.targetPlayerId,
     }),
   });
   if (!res.ok) throw new Error(await parseErr(res));

@@ -3,6 +3,15 @@
   max-width: 28rem;
   margin: 0 auto;
   padding: 1rem 0.75rem 2rem;
+  box-sizing: border-box;
+}
+
+/* 라이어 탭: 화면 너비 최대 활용(모바일·노치 대응) */
+.app--liar-wide {
+  max-width: 100%;
+  width: 100%;
+  padding-left: max(0.75rem, env(safe-area-inset-left));
+  padding-right: max(0.75rem, env(safe-area-inset-right));
 }
 
 .app-top-tabs {

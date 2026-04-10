@@ -3,3 +3,9 @@ dist
 *.local
 .DS_Store
 scripts/.env
+.env
+.env.local
+
+# liar-server (Gradle)
+liar-server/.gradle/
+liar-server/build/

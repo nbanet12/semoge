@@ -6,6 +6,7 @@ import java.util.Map;
 
 public record RoomSnapshotResponse(
     String code,
+    String roomName,
     GamePhase phase,
     long version,
     boolean spectator,
@@ -14,10 +15,26 @@ public record RoomSnapshotResponse(
     List<PlayerRow> spectators,
     /** LOBBY: 플레이어별 주제 선택 완료 여부 */
     Map<String, Boolean> readyByPlayerId,
+    /** LOBBY: 주제별 득표 수(한 사람이 고른 주제에 +1) */
+    Map<String, Integer> subjectVoteCounts,
     String winningSubject,
     String currentSpeakerPlayerId,
+    /** SPEAKING: 현재 차례 발언 마감 시각(epoch ms). 미발언 시 이 시각 이후 다음 차례로 넘어감. */
+    Long speakTurnDeadlineEpochMs,
     List<SpeechRow> speeches,
     List<ChatRow> chat,
+    /** DISCUSSION: 토론 종료 시각(epoch ms). 이후 서버가 DECISION_VOTE로 전환 */
+    Long discussionDeadlineEpochMs,
+    /** DECISION_VOTE: 플레이어별 MORE_SPEAK | END_GAME */
+    Map<String, String> decisionVotes,
+    /** LIAR_VOTE: 투표자 -> 지목 플레이어 */
+    Map<String, String> liarVotes,
+    /** REVEAL·ENDED: 최다 득표로 지명된 사람 */
+    String nominatedPlayerId,
+    /** REVEAL·ENDED: 실제 라이어 playerId */
+    String trueLiarPlayerId,
+    /** REVEAL: 공개 단계 종료 시각(epoch ms) */
+    Long revealDeadlineEpochMs,
     YouSnapshot you) {
 
   public record PlayerRow(

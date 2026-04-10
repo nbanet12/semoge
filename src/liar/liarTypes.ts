@@ -1,4 +1,11 @@
-export type GamePhase = "LOBBY" | "SPEAKING" | "DISCUSSION" | "ENDED";
+export type GamePhase =
+  | "LOBBY"
+  | "SPEAKING"
+  | "DISCUSSION"
+  | "DECISION_VOTE"
+  | "LIAR_VOTE"
+  | "REVEAL"
+  | "ENDED";
 
 export type LiarPlayerRow = {
   playerId: string;
@@ -30,8 +37,18 @@ export type LiarYouSnapshot = {
   canSpeak: boolean;
 };
 
+export type LiarRoomSummary = {
+  code: string;
+  roomName: string;
+  phase: GamePhase;
+  playerCount: number;
+  spectatorCount: number;
+};
+
 export type LiarRoomSnapshot = {
   code: string;
+  /** 구버전 서버 응답에는 없을 수 있음 */
+  roomName?: string;
   phase: GamePhase;
   version: number;
   spectator: boolean;
@@ -39,10 +56,23 @@ export type LiarRoomSnapshot = {
   players: LiarPlayerRow[];
   spectators: LiarPlayerRow[];
   readyByPlayerId: Record<string, boolean>;
+  /** LOBBY: 주제별 득표 수(구버전 서버에는 없을 수 있음) */
+  subjectVoteCounts?: Record<string, number>;
   winningSubject: string | null;
   currentSpeakerPlayerId: string | null;
+  /** SPEAKING: 현재 차례 발언 마감 시각(ms). 서버 기준, 차례마다 갱신. */
+  speakTurnDeadlineEpochMs?: number | null;
+  /** DISCUSSION: 토론 종료 시각(ms). 이후 서버가 진행 투표 단계로 전환 */
+  discussionDeadlineEpochMs?: number | null;
   speeches: LiarSpeechRow[];
   chat: LiarChatRow[];
+  /** DECISION_VOTE: playerId -> MORE_SPEAK | END_GAME */
+  decisionVotes?: Record<string, string>;
+  /** LIAR_VOTE·REVEAL·ENDED: 투표자 -> 지목 */
+  liarVotes?: Record<string, string>;
+  nominatedPlayerId?: string | null;
+  trueLiarPlayerId?: string | null;
+  revealDeadlineEpochMs?: number | null;
   you: LiarYouSnapshot;
 };
 

@@ -425,7 +425,7 @@ export default function App() {
   }, []);
 
   return (
-    <div className="app">
+    <div className={liarTab ? "app app--liar-wide" : "app"}>
       <div className="app-top-tabs" role="tablist" aria-label="게임 선택">
         <Link
           to="/"

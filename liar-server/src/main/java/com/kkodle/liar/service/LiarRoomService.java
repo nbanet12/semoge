@@ -3,6 +3,7 @@ package com.kkodle.liar.service;
 import com.kkodle.liar.api.dto.CreateRoomRequest;
 import com.kkodle.liar.api.dto.CreateRoomResponse;
 import com.kkodle.liar.api.dto.JoinRoomRequest;
+import com.kkodle.liar.api.dto.RoomSummaryItem;
 import com.kkodle.liar.api.dto.RoomSnapshotResponse;
 import com.kkodle.liar.api.dto.RoomSnapshotResponse.ChatRow;
 import com.kkodle.liar.api.dto.RoomSnapshotResponse.PlayerRow;
@@ -23,6 +24,7 @@ import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ThreadLocalRandom;
 import org.springframework.http.HttpStatus;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
 
@@ -30,6 +32,14 @@ import org.springframework.web.server.ResponseStatusException;
 public class LiarRoomService {
 
   private static final String LIAR_HINT = "당신은 라이어입니다";
+  private static final String LIAR_WAS = "당신은 라이어였습니다";
+  private static final long SPEAK_TURN_MS = 60_000L;
+  /** 토론 단계 자동 종료 후 진행 투표로 전환 */
+  private static final long DISCUSSION_MS = 180_000L;
+  /** 클라이언트 공개 연출(타이포 등) 여유 */
+  private static final long REVEAL_MS = 60_000L;
+  private static final String MORE_SPEAK = "MORE_SPEAK";
+  private static final String END_GAME = "END_GAME";
 
   private final ConcurrentHashMap<String, LiarRoom> rooms = new ConcurrentHashMap<>();
   private final KeywordService keywordService;
@@ -44,8 +54,25 @@ public class LiarRoomService {
     return keywordService.subjectsSorted();
   }
 
+  /** 열린 방 목록 (종료 단계 제외). */
+  public List<RoomSummaryItem> listRooms() {
+    return rooms.values().stream()
+        .filter(r -> r.phase != GamePhase.ENDED)
+        .map(
+            r ->
+                new RoomSummaryItem(
+                    r.code,
+                    r.roomName,
+                    r.phase,
+                    r.players.size(),
+                    r.spectators.size()))
+        .sorted(Comparator.comparing(RoomSummaryItem::code))
+        .toList();
+  }
+
   public CreateRoomResponse create(CreateRoomRequest req) {
     validatePlayer(req.displayName(), req.playerId());
+    String roomName = normalizeRoomName(req.roomName());
     String code = randomCode();
     for (int i = 0; i < 32 && rooms.containsKey(code); i++) {
       code = randomCode();
@@ -54,7 +81,7 @@ public class LiarRoomService {
       throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, "room_code_collision");
     }
     SeatPlayer host = new SeatPlayer(req.playerId().trim(), req.displayName().trim(), 0, true);
-    LiarRoom room = new LiarRoom(code, req.playerId().trim(), host);
+    LiarRoom room = new LiarRoom(code, roomName, req.playerId().trim(), host);
     rooms.put(code, room);
     touch(room);
     return new CreateRoomResponse(code, host.playerId(), true);
@@ -160,9 +187,143 @@ public class LiarRoomService {
       room.currentSpeakIndex.set(0);
       room.speeches.clear();
       room.chatLines.clear();
+      room.decisionVotes.clear();
+      room.liarVotes.clear();
+      room.nominatedPlayerId = null;
+      room.revealDeadlineEpochMs = 0L;
+      room.discussionDeadlineEpochMs = 0L;
       room.phase = GamePhase.SPEAKING;
+      room.speakTurnDeadlineEpochMs = System.currentTimeMillis() + SPEAK_TURN_MS;
       touch(room);
     }
+  }
+
+  /** 토론 단계에서 방장만: 더 발언 vs 종료 투표 단계로 진입 */
+  public void openDecisionVote(String code, String playerId) {
+    LiarRoom room = getRoom(code);
+    String pid = requireNonBlank(playerId, "playerId").trim();
+    synchronized (room) {
+      if (room.phase != GamePhase.DISCUSSION) {
+        throw new ResponseStatusException(HttpStatus.CONFLICT, "not_discussion");
+      }
+      if (!room.hostPlayerId.equals(pid)) {
+        throw new ResponseStatusException(HttpStatus.FORBIDDEN, "host_only");
+      }
+      room.discussionDeadlineEpochMs = 0L;
+      room.decisionVotes.clear();
+      room.phase = GamePhase.DECISION_VOTE;
+      touch(room);
+    }
+  }
+
+  public void decisionVote(String code, String playerId, String choice) {
+    LiarRoom room = getRoom(code);
+    String pid = requireNonBlank(playerId, "playerId").trim();
+    String ch = requireNonBlank(choice, "choice").trim();
+    synchronized (room) {
+      if (room.phase != GamePhase.DECISION_VOTE) {
+        throw new ResponseStatusException(HttpStatus.CONFLICT, "not_decision_vote");
+      }
+      SeatPlayer seat = findSeat(room, pid);
+      if (seat == null) {
+        throw new ResponseStatusException(HttpStatus.FORBIDDEN, "not_player");
+      }
+      if (!MORE_SPEAK.equals(ch) && !END_GAME.equals(ch)) {
+        throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "invalid_choice");
+      }
+      room.decisionVotes.put(pid, ch);
+      maybeResolveDecisionVote(room);
+    }
+  }
+
+  public void liarVote(String code, String playerId, String targetPlayerId) {
+    LiarRoom room = getRoom(code);
+    String pid = requireNonBlank(playerId, "playerId").trim();
+    String target = requireNonBlank(targetPlayerId, "targetPlayerId").trim();
+    synchronized (room) {
+      if (room.phase != GamePhase.LIAR_VOTE) {
+        throw new ResponseStatusException(HttpStatus.CONFLICT, "not_liar_vote");
+      }
+      SeatPlayer seat = findSeat(room, pid);
+      if (seat == null) {
+        throw new ResponseStatusException(HttpStatus.FORBIDDEN, "not_player");
+      }
+      if (target.equals(pid)) {
+        throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "cannot_vote_self");
+      }
+      boolean validTarget =
+          room.players.stream().anyMatch(p -> p.playerId().equals(target));
+      if (!validTarget) {
+        throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "invalid_target");
+      }
+      room.liarVotes.put(pid, target);
+      maybeResolveLiarVote(room);
+    }
+  }
+
+  private void maybeResolveDecisionVote(LiarRoom room) {
+    if (room.phase != GamePhase.DECISION_VOTE) {
+      return;
+    }
+    if (room.decisionVotes.size() < room.players.size()) {
+      return;
+    }
+    long more =
+        room.decisionVotes.values().stream().filter(MORE_SPEAK::equals).count();
+    long end = room.decisionVotes.values().stream().filter(END_GAME::equals).count();
+    room.decisionVotes.clear();
+    if (more > end) {
+      room.phase = GamePhase.SPEAKING;
+      room.currentSpeakIndex.set(0);
+      room.speakTurnDeadlineEpochMs = System.currentTimeMillis() + SPEAK_TURN_MS;
+    } else if (end > more) {
+      room.phase = GamePhase.LIAR_VOTE;
+      room.liarVotes.clear();
+    } else {
+      room.phase = GamePhase.SPEAKING;
+      room.currentSpeakIndex.set(0);
+      room.speakTurnDeadlineEpochMs = System.currentTimeMillis() + SPEAK_TURN_MS;
+    }
+    touch(room);
+  }
+
+  private void maybeResolveLiarVote(LiarRoom room) {
+    if (room.phase != GamePhase.LIAR_VOTE) {
+      return;
+    }
+    if (room.liarVotes.size() < room.players.size()) {
+      return;
+    }
+    Map<String, Long> tally = new HashMap<>();
+    for (String t : room.liarVotes.values()) {
+      tally.merge(t, 1L, Long::sum);
+    }
+    long max = tally.values().stream().max(Long::compareTo).orElse(0L);
+    List<String> tops =
+        tally.entrySet().stream()
+            .filter(e -> e.getValue() == max)
+            .map(Map.Entry::getKey)
+            .toList();
+    String nominated = tops.get(ThreadLocalRandom.current().nextInt(tops.size()));
+    room.nominatedPlayerId = nominated;
+    room.phase = GamePhase.REVEAL;
+    room.revealDeadlineEpochMs = System.currentTimeMillis() + REVEAL_MS;
+    touch(room);
+  }
+
+  private void maybeEndReveal(LiarRoom room) {
+    if (room.phase != GamePhase.REVEAL) {
+      return;
+    }
+    if (room.revealDeadlineEpochMs <= 0) {
+      return;
+    }
+    if (System.currentTimeMillis() < room.revealDeadlineEpochMs) {
+      return;
+    }
+    room.phase = GamePhase.ENDED;
+    room.revealDeadlineEpochMs = 0L;
+    touch(room);
   }
 
   public void speak(String code, String playerId, String text) {
@@ -174,6 +335,7 @@ public class LiarRoomService {
     }
 
     synchronized (room) {
+      maybeAdvanceSpeakTimeout(room);
       if (room.phase != GamePhase.SPEAKING) {
         throw new ResponseStatusException(HttpStatus.CONFLICT, "not_speaking_phase");
       }
@@ -195,8 +357,65 @@ public class LiarRoomService {
       room.currentSpeakIndex.set(next);
       if (next >= room.speakOrder.size()) {
         room.phase = GamePhase.DISCUSSION;
+        room.discussionDeadlineEpochMs = System.currentTimeMillis() + DISCUSSION_MS;
+      } else {
+        room.speakTurnDeadlineEpochMs = System.currentTimeMillis() + SPEAK_TURN_MS;
       }
       touch(room);
+    }
+  }
+
+  /** 발언 단계: 1분 내 미발언이면 다음 차례로 넘김. 스냅샷·발언·주기 틱에서 호출. */
+  private void maybeAdvanceSpeakTimeout(LiarRoom room) {
+    if (room.phase != GamePhase.SPEAKING) {
+      return;
+    }
+    int idx = room.currentSpeakIndex.get();
+    if (idx < 0 || idx >= room.speakOrder.size()) {
+      return;
+    }
+    if (room.speakTurnDeadlineEpochMs <= 0) {
+      return;
+    }
+    if (System.currentTimeMillis() < room.speakTurnDeadlineEpochMs) {
+      return;
+    }
+    int next = idx + 1;
+    room.currentSpeakIndex.set(next);
+    if (next >= room.speakOrder.size()) {
+      room.phase = GamePhase.DISCUSSION;
+      room.discussionDeadlineEpochMs = System.currentTimeMillis() + DISCUSSION_MS;
+    } else {
+      room.speakTurnDeadlineEpochMs = System.currentTimeMillis() + SPEAK_TURN_MS;
+    }
+    touch(room);
+  }
+
+  /** 토론 3분 경과 시 자동으로 진행 투표 단계로 전환 */
+  private void maybeAdvanceDiscussionDeadline(LiarRoom room) {
+    if (room.phase != GamePhase.DISCUSSION) {
+      return;
+    }
+    if (room.discussionDeadlineEpochMs <= 0) {
+      return;
+    }
+    if (System.currentTimeMillis() < room.discussionDeadlineEpochMs) {
+      return;
+    }
+    room.decisionVotes.clear();
+    room.phase = GamePhase.DECISION_VOTE;
+    room.discussionDeadlineEpochMs = 0L;
+    touch(room);
+  }
+
+  @Scheduled(fixedDelay = 1000L)
+  public void tickSpeakTimeouts() {
+    for (LiarRoom room : rooms.values()) {
+      synchronized (room) {
+        maybeAdvanceSpeakTimeout(room);
+        maybeAdvanceDiscussionDeadline(room);
+        maybeEndReveal(room);
+      }
     }
   }
 
@@ -225,6 +444,9 @@ public class LiarRoomService {
     LiarRoom room = getRoom(code);
     String pid = viewerPlayerId == null ? "" : viewerPlayerId.trim();
     synchronized (room) {
+      maybeAdvanceSpeakTimeout(room);
+      maybeAdvanceDiscussionDeadline(room);
+      maybeEndReveal(room);
       boolean inSeat = room.players.stream().anyMatch(p -> p.playerId().equals(pid));
       boolean spectator =
           !pid.isEmpty()
@@ -249,11 +471,20 @@ public class LiarRoomService {
         ready.put(p.playerId(), room.readySubjects.containsKey(p.playerId()));
       }
 
+      Map<String, Integer> subjectVoteCounts = new HashMap<>();
+      for (String sub : room.readySubjects.values()) {
+        subjectVoteCounts.merge(sub, 1, Integer::sum);
+      }
+
       String currentSpeaker = null;
+      Long speakDeadline = null;
       if (room.phase == GamePhase.SPEAKING) {
         int idx = room.currentSpeakIndex.get();
         if (idx >= 0 && idx < room.speakOrder.size()) {
           currentSpeaker = room.speakOrder.get(idx);
+          if (room.speakTurnDeadlineEpochMs > 0) {
+            speakDeadline = room.speakTurnDeadlineEpochMs;
+          }
         }
       }
 
@@ -271,9 +502,38 @@ public class LiarRoomService {
               .map(c -> new ChatRow(c.playerId(), c.displayName(), c.text(), c.atEpochMs()))
               .toList();
 
+      Long discussionDl = null;
+      if (room.phase == GamePhase.DISCUSSION && room.discussionDeadlineEpochMs > 0) {
+        discussionDl = room.discussionDeadlineEpochMs;
+      }
+
+      Map<String, String> decisionVotesOut = new HashMap<>();
+      if (room.phase == GamePhase.DECISION_VOTE) {
+        decisionVotesOut.putAll(room.decisionVotes);
+      }
+
+      Map<String, String> liarVotesOut = new HashMap<>();
+      if (room.phase == GamePhase.LIAR_VOTE
+          || room.phase == GamePhase.REVEAL
+          || room.phase == GamePhase.ENDED) {
+        liarVotesOut.putAll(room.liarVotes);
+      }
+
+      String nominated = null;
+      String trueLiar = null;
+      Long revealDl = null;
+      if (room.phase == GamePhase.REVEAL || room.phase == GamePhase.ENDED) {
+        nominated = room.nominatedPlayerId;
+        trueLiar = room.liarPlayerId;
+      }
+      if (room.phase == GamePhase.REVEAL && room.revealDeadlineEpochMs > 0) {
+        revealDl = room.revealDeadlineEpochMs;
+      }
+
       YouSnapshot you = buildYou(room, pid, spectator, inSeat, currentSpeaker);
       return new RoomSnapshotResponse(
           room.code,
+          room.roomName,
           room.phase,
           room.version.get(),
           spectator,
@@ -281,10 +541,18 @@ public class LiarRoomService {
           playerRows,
           spectatorRows,
           ready,
+          subjectVoteCounts,
           room.winningSubject,
           currentSpeaker,
+          speakDeadline,
           speechRows,
           chatRows,
+          discussionDl,
+          decisionVotesOut,
+          liarVotesOut,
+          nominated,
+          trueLiar,
+          revealDl,
           you);
     }
   }
@@ -300,6 +568,10 @@ public class LiarRoomService {
     }
     String selected = room.readySubjects.get(pid);
     if (spectator || !inSeat) {
+      if (room.phase == GamePhase.REVEAL || room.phase == GamePhase.ENDED) {
+        String kw = room.secretKeyword;
+        return new YouSnapshot(pid, selected, kw, false, null, false);
+      }
       return new YouSnapshot(pid, selected, null, false, null, false);
     }
     boolean liar = room.liarPlayerId != null && room.liarPlayerId.equals(pid);
@@ -311,9 +583,20 @@ public class LiarRoomService {
       canSpeak = Objects.equals(currentSpeaker, pid);
     }
 
+    if (room.phase == GamePhase.REVEAL || room.phase == GamePhase.ENDED) {
+      if (room.secretKeyword != null) {
+        keyword = room.secretKeyword;
+      }
+      if (liar) {
+        liarMessage = LIAR_WAS;
+      }
+      return new YouSnapshot(pid, selected, keyword, liar, liarMessage, canSpeak);
+    }
+
     if (room.phase == GamePhase.SPEAKING
         || room.phase == GamePhase.DISCUSSION
-        || room.phase == GamePhase.ENDED) {
+        || room.phase == GamePhase.DECISION_VOTE
+        || room.phase == GamePhase.LIAR_VOTE) {
       if (room.secretKeyword != null) {
         if (liar) {
           liarMessage = LIAR_HINT;
@@ -347,6 +630,17 @@ public class LiarRoomService {
   private void touch(LiarRoom room) {
     long v = room.bumpVersion();
     sseService.publishTick(room.code, v);
+  }
+
+  private static String normalizeRoomName(String raw) {
+    if (raw == null || raw.isBlank()) {
+      return "라이어 방";
+    }
+    String t = raw.trim();
+    if (t.length() > 40) {
+      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "room_name_too_long");
+    }
+    return t;
   }
 
   private static void validatePlayer(String displayName, String playerId) {

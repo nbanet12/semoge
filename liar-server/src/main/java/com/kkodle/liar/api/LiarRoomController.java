@@ -1,10 +1,13 @@
 package com.kkodle.liar.api;
 
 import com.kkodle.liar.api.dto.ChatRequest;
+import com.kkodle.liar.api.dto.DecisionVoteRequest;
 import com.kkodle.liar.api.dto.CreateRoomRequest;
 import com.kkodle.liar.api.dto.CreateRoomResponse;
 import com.kkodle.liar.api.dto.JoinRoomRequest;
+import com.kkodle.liar.api.dto.LiarVoteRequest;
 import com.kkodle.liar.api.dto.ReadyRequest;
+import com.kkodle.liar.api.dto.RoomSummaryItem;
 import com.kkodle.liar.api.dto.RoomSnapshotResponse;
 import com.kkodle.liar.api.dto.SpeakRequest;
 import com.kkodle.liar.api.dto.StartRequest;
@@ -37,6 +40,11 @@ public class LiarRoomController {
   @GetMapping("/subjects")
   public List<String> subjects() {
     return roomService.subjects();
+  }
+
+  @GetMapping("/rooms")
+  public List<RoomSummaryItem> listRooms() {
+    return roomService.listRooms();
   }
 
   @PostMapping("/rooms")
@@ -82,6 +90,27 @@ public class LiarRoomController {
   @PostMapping("/rooms/{code}/chat")
   public ResponseEntity<Void> chat(@PathVariable String code, @RequestBody ChatRequest body) {
     roomService.chat(code, body.playerId(), body.text());
+    return ResponseEntity.ok().build();
+  }
+
+  @PostMapping("/rooms/{code}/open-decision-vote")
+  public ResponseEntity<Void> openDecisionVote(
+      @PathVariable String code, @RequestBody StartRequest body) {
+    roomService.openDecisionVote(code, body.playerId());
+    return ResponseEntity.ok().build();
+  }
+
+  @PostMapping("/rooms/{code}/decision-vote")
+  public ResponseEntity<Void> decisionVote(
+      @PathVariable String code, @RequestBody DecisionVoteRequest body) {
+    roomService.decisionVote(code, body.playerId(), body.choice());
+    return ResponseEntity.ok().build();
+  }
+
+  @PostMapping("/rooms/{code}/liar-vote")
+  public ResponseEntity<Void> liarVote(
+      @PathVariable String code, @RequestBody LiarVoteRequest body) {
+    roomService.liarVote(code, body.playerId(), body.targetPlayerId());
     return ResponseEntity.ok().build();
   }
 }

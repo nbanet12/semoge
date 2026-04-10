@@ -11,6 +11,8 @@ import java.util.concurrent.atomic.AtomicLong;
 public class LiarRoom {
 
   public final String code;
+  /** 방 제목 (로비 목록·헤더 표시) */
+  public final String roomName;
   public final String hostPlayerId;
   public volatile GamePhase phase = GamePhase.LOBBY;
   public final List<SeatPlayer> players = new CopyOnWriteArrayList<>();
@@ -21,13 +23,27 @@ public class LiarRoom {
   public volatile String liarPlayerId;
   public final List<String> speakOrder = new ArrayList<>();
   public final AtomicInteger currentSpeakIndex = new AtomicInteger(0);
+  /** SPEAKING: 현재 차례 발언 마감 시각(epoch ms). 차례가 바뀔 때마다 갱신. */
+  public volatile long speakTurnDeadlineEpochMs;
+  /** DISCUSSION: 이 시각 이후 자동으로 진행 투표 단계로 전환 */
+  public volatile long discussionDeadlineEpochMs;
   public final List<SpeechLine> speeches = new CopyOnWriteArrayList<>();
   public final List<ChatLine> chatLines = new CopyOnWriteArrayList<>();
   public final AtomicLong version = new AtomicLong(0);
   private final AtomicLong speechSeq = new AtomicLong(0);
 
-  public LiarRoom(String code, String hostPlayerId, SeatPlayer host) {
+  /** DECISION_VOTE: playerId -> MORE_SPEAK | END_GAME */
+  public final Map<String, String> decisionVotes = new ConcurrentHashMap<>();
+  /** LIAR_VOTE: voterPlayerId -> suspectedLiarPlayerId */
+  public final Map<String, String> liarVotes = new ConcurrentHashMap<>();
+  /** LIAR_VOTE 종료 후 지명된 사람 */
+  public volatile String nominatedPlayerId;
+  /** REVEAL: 이 시각 이후 ENDED로 전환 */
+  public volatile long revealDeadlineEpochMs;
+
+  public LiarRoom(String code, String roomName, String hostPlayerId, SeatPlayer host) {
     this.code = code;
+    this.roomName = roomName;
     this.hostPlayerId = hostPlayerId;
     this.players.add(host);
   }
