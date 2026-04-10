@@ -14,6 +14,9 @@ services:
       dockerfile: Dockerfile
     ports:
       - "${LIAR_PORT:-8080}:8080"
+    environment:
+      # 프런트 페이지 출처(쉼표). 비우면 서버는 전 출처 허용(패턴 *)
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-}
     restart: unless-stopped
 
   kkodle:
