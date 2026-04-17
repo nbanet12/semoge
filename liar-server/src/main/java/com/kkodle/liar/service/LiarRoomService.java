@@ -118,6 +118,121 @@ public class LiarRoomService {
     }
   }
 
+  /** 방 나가기: 좌석/관전자 목록에서 제거. 방장이 나가면 다음 참가자가 방장. */
+  public void leave(String code, String playerId) {
+    LiarRoom room = getRoom(code);
+    String pid = requireNonBlank(playerId, "playerId").trim();
+
+    synchronized (room) {
+      boolean wasSeat = room.players.stream().anyMatch(p -> p.playerId().equals(pid));
+      boolean wasSpectator = room.spectators.stream().anyMatch(s -> s.playerId().equals(pid));
+      if (!wasSeat && !wasSpectator) {
+        touch(room);
+        return;
+      }
+
+      if (wasSeat) {
+        room.players.removeIf(p -> p.playerId().equals(pid));
+      }
+      if (wasSpectator) {
+        room.spectators.removeIf(s -> s.playerId().equals(pid));
+      }
+
+      // 플레이어 관련 상태 정리
+      room.readySubjects.remove(pid);
+      room.decisionVotes.remove(pid);
+      room.liarVotes.remove(pid);
+      room.postGameLobbyAck.remove(pid);
+      room.liarVotes.entrySet().removeIf(e -> Objects.equals(e.getValue(), pid));
+      room.speakOrder.removeIf(id -> Objects.equals(id, pid));
+
+      // 진행 중이거나 결과 단계에서 사람이 나가면 게임 상태는 로비로 되돌림(간단·안정)
+      if (room.phase != GamePhase.LOBBY) {
+        resetRoomToLobby(room);
+      }
+
+      // 방장 위임
+      if (Objects.equals(room.hostPlayerId, pid)) {
+        electNextHost(room);
+      } else {
+        // host flag 동기화(혹시 모를 불일치 방지)
+        syncHostFlag(room);
+      }
+
+      // 아무도 없으면 방 삭제
+      if (room.players.isEmpty() && room.spectators.isEmpty()) {
+        rooms.remove(room.code);
+        return;
+      }
+
+      touch(room);
+    }
+  }
+
+  public void kick(String code, String playerId, String targetPlayerId) {
+    LiarRoom room = getRoom(code);
+    String pid = requireNonBlank(playerId, "playerId").trim();
+    String target = requireNonBlank(targetPlayerId, "targetPlayerId").trim();
+    synchronized (room) {
+      if (!Objects.equals(room.hostPlayerId, pid)) {
+        throw new ResponseStatusException(HttpStatus.FORBIDDEN, "host_only");
+      }
+      if (Objects.equals(pid, target)) {
+        throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "cannot_kick_self");
+      }
+      if (Objects.equals(room.hostPlayerId, target)) {
+        throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "cannot_kick_host");
+      }
+      boolean inSeat = room.players.stream().anyMatch(p -> p.playerId().equals(target));
+      boolean inSpectator =
+          room.spectators.stream().anyMatch(s -> s.playerId().equals(target));
+      if (!inSeat && !inSpectator) {
+        touch(room);
+        return;
+      }
+      if (inSeat) {
+        room.players.removeIf(p -> p.playerId().equals(target));
+      }
+      if (inSpectator) {
+        room.spectators.removeIf(s -> s.playerId().equals(target));
+      }
+      room.readySubjects.remove(target);
+      room.decisionVotes.remove(target);
+      room.liarVotes.remove(target);
+      room.postGameLobbyAck.remove(target);
+      room.liarVotes.entrySet().removeIf(e -> Objects.equals(e.getValue(), target));
+      room.speakOrder.removeIf(id -> Objects.equals(id, target));
+
+      if (room.phase != GamePhase.LOBBY) {
+        resetRoomToLobby(room);
+      }
+      syncHostFlag(room);
+      if (room.players.isEmpty() && room.spectators.isEmpty()) {
+        rooms.remove(room.code);
+        return;
+      }
+      touch(room);
+    }
+  }
+
+  public void transferHost(String code, String playerId, String targetPlayerId) {
+    LiarRoom room = getRoom(code);
+    String pid = requireNonBlank(playerId, "playerId").trim();
+    String target = requireNonBlank(targetPlayerId, "targetPlayerId").trim();
+    synchronized (room) {
+      if (!Objects.equals(room.hostPlayerId, pid)) {
+        throw new ResponseStatusException(HttpStatus.FORBIDDEN, "host_only");
+      }
+      SeatPlayer seat = findSeat(room, target);
+      if (seat == null) {
+        throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "target_not_in_seat");
+      }
+      room.hostPlayerId = seat.playerId();
+      syncHostFlag(room);
+      touch(room);
+    }
+  }
+
   public void ready(String code, String playerId, String subject) {
     LiarRoom room = getRoom(code);
     keywordService.requireSubject(subject);
@@ -452,6 +567,42 @@ public class LiarRoomService {
     room.discussionDeadlineEpochMs = 0L;
     room.speakTurnDeadlineEpochMs = 0L;
     room.liarKeywordGuessWon = null;
+  }
+
+  private static void electNextHost(LiarRoom room) {
+    if (room.players.isEmpty()) {
+      room.hostPlayerId = "";
+      return;
+    }
+    SeatPlayer next =
+        room.players.stream()
+            .min(Comparator.comparingInt(SeatPlayer::joinOrder))
+            .orElse(room.players.get(0));
+    room.hostPlayerId = next.playerId();
+    syncHostFlag(room);
+  }
+
+  private static void syncHostFlag(LiarRoom room) {
+    String hostId = room.hostPlayerId;
+    if (hostId == null || hostId.isBlank()) {
+      // 모두 false로
+      if (!room.players.isEmpty()) {
+        List<SeatPlayer> next = new ArrayList<>(room.players.size());
+        for (SeatPlayer p : room.players) {
+          next.add(new SeatPlayer(p.playerId(), p.displayName(), p.joinOrder(), false));
+        }
+        room.players.clear();
+        room.players.addAll(next);
+      }
+      return;
+    }
+    List<SeatPlayer> next = new ArrayList<>(room.players.size());
+    for (SeatPlayer p : room.players) {
+      boolean isHost = Objects.equals(p.playerId(), hostId);
+      next.add(new SeatPlayer(p.playerId(), p.displayName(), p.joinOrder(), isHost));
+    }
+    room.players.clear();
+    room.players.addAll(next);
   }
 
   private static String normalizeKeywordGuess(String s) {

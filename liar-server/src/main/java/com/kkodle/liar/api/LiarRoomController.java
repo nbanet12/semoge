@@ -4,6 +4,7 @@ import com.kkodle.liar.api.dto.ChatRequest;
 import com.kkodle.liar.api.dto.DecisionVoteRequest;
 import com.kkodle.liar.api.dto.CreateRoomRequest;
 import com.kkodle.liar.api.dto.CreateRoomResponse;
+import com.kkodle.liar.api.dto.HostActionRequest;
 import com.kkodle.liar.api.dto.JoinRoomRequest;
 import com.kkodle.liar.api.dto.KeywordGuessRequest;
 import com.kkodle.liar.api.dto.LiarVoteRequest;
@@ -56,6 +57,28 @@ public class LiarRoomController {
   @PostMapping("/rooms/{code}/join")
   public ResponseEntity<Void> join(@PathVariable String code, @RequestBody JoinRoomRequest body) {
     roomService.join(code, body);
+    return ResponseEntity.ok().build();
+  }
+
+  @PostMapping("/rooms/{code}/leave")
+  public ResponseEntity<Void> leave(@PathVariable String code, @RequestBody StartRequest body) {
+    roomService.leave(code, body.playerId());
+    return ResponseEntity.ok().build();
+  }
+
+  /** 방장: 참가자 강퇴(좌석/관전) */
+  @PostMapping("/rooms/{code}/kick")
+  public ResponseEntity<Void> kick(
+      @PathVariable String code, @RequestBody HostActionRequest body) {
+    roomService.kick(code, body.playerId(), body.targetPlayerId());
+    return ResponseEntity.ok().build();
+  }
+
+  /** 방장: 방장 임명 */
+  @PostMapping("/rooms/{code}/transfer-host")
+  public ResponseEntity<Void> transferHost(
+      @PathVariable String code, @RequestBody HostActionRequest body) {
+    roomService.transferHost(code, body.playerId(), body.targetPlayerId());
     return ResponseEntity.ok().build();
   }
 

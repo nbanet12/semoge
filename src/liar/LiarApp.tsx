@@ -17,6 +17,8 @@ import {
   liarFetchSubjects,
   liarGuessKeyword,
   liarJoinRoom,
+  liarKickPlayer,
+  liarLeaveRoom,
   liarLiarVote,
   liarListRooms,
   liarOpenDecisionVote,
@@ -26,6 +28,7 @@ import {
   liarSpeak,
   liarStart,
   liarSubscribeRoom,
+  liarTransferHost,
 } from "./liarApi";
 import type {
   GamePhase,
@@ -203,6 +206,13 @@ function LiarArenaAvatarCell({
   sideChatBubbles,
   phase,
   currentSpeakerPlayerId,
+  viewerIsHost,
+  viewerPlayerId,
+  menuOpen,
+  onToggleMenu,
+  onKick,
+  onAssignHost,
+  busy,
 }: {
   p: LiarPlayerRow;
   readyByPlayerId?: Record<string, boolean>;
@@ -212,6 +222,13 @@ function LiarArenaAvatarCell({
   sideChatBubbles?: { key: string; text: string; seq?: number }[];
   phase?: GamePhase;
   currentSpeakerPlayerId?: string | null;
+  viewerIsHost?: boolean;
+  viewerPlayerId?: string;
+  menuOpen?: boolean;
+  onToggleMenu?: () => void;
+  onKick?: () => void;
+  onAssignHost?: () => void;
+  busy?: boolean;
 }): ReactNode {
   const cls =
     compact === true
@@ -226,16 +243,34 @@ function LiarArenaAvatarCell({
   return (
     <div className={`liar-arena-cell liar-arena-cell--${side}`}>
       <div className={`liar-arena-avatar-row liar-arena-avatar-row--${side}`}>
-        <div
-          className="liar-avatar-wrap"
-          aria-label={p.host ? `${p.displayName}, 방장` : undefined}
-        >
-          <div
-            className={cls}
-            style={{ background: `hsl(${hashHue(p.playerId)} 52% 86%)` }}
+        <div className="liar-avatar-wrap" aria-label={p.host ? `${p.displayName}, 방장` : undefined}>
+          <button
+            type="button"
+            className={[
+              "liar-avatar-btn",
+              viewerIsHost && viewerPlayerId && p.playerId !== viewerPlayerId
+                ? "liar-avatar-btn--host"
+                : "",
+            ]
+              .filter(Boolean)
+              .join(" ")}
+            disabled={!viewerIsHost || !viewerPlayerId || p.playerId === viewerPlayerId || busy}
+            onClick={() => onToggleMenu?.()}
+            aria-haspopup={viewerIsHost ? "menu" : undefined}
+            aria-expanded={viewerIsHost ? Boolean(menuOpen) : undefined}
+            aria-label={
+              viewerIsHost && viewerPlayerId && p.playerId !== viewerPlayerId
+                ? `${p.displayName} 관리 메뉴`
+                : undefined
+            }
           >
-            <span className="liar-avatar-char">{p.displayName.charAt(0) || "?"}</span>
-          </div>
+            <div
+              className={cls}
+              style={{ background: `hsl(${hashHue(p.playerId)} 52% 86%)` }}
+            >
+              <span className="liar-avatar-char">{p.displayName.charAt(0) || "?"}</span>
+            </div>
+          </button>
           {p.host ? (
             <span className="liar-avatar-crown" title="방장" aria-hidden>
               👑
@@ -245,6 +280,36 @@ function LiarArenaAvatarCell({
             <span className="liar-avatar-turn-chip" aria-label="발언 차례">
               차례
             </span>
+          ) : null}
+
+          {menuOpen && viewerIsHost && viewerPlayerId && p.playerId !== viewerPlayerId ? (
+            <div
+              className={[
+                "liar-host-menu",
+                side === "left" ? "liar-host-menu--left" : "liar-host-menu--right",
+              ].join(" ")}
+              role="menu"
+              aria-label={`${p.displayName} 관리`}
+            >
+              <button
+                type="button"
+                className="liar-host-menu-item liar-host-menu-item--danger"
+                onClick={() => onKick?.()}
+                disabled={busy}
+                role="menuitem"
+              >
+                강퇴
+              </button>
+              <button
+                type="button"
+                className="liar-host-menu-item"
+                onClick={() => onAssignHost?.()}
+                disabled={busy}
+                role="menuitem"
+              >
+                방장 임명
+              </button>
+            </div>
           ) : null}
         </div>
         {bubbles.length > 0 ? (
@@ -292,6 +357,13 @@ function LiarPlayerArena({
   sideChatBubbles,
   phase,
   currentSpeakerPlayerId,
+  viewerIsHost,
+  viewerPlayerId,
+  hostMenuPlayerId,
+  setHostMenuPlayerId,
+  onKickPlayer,
+  onAssignHost,
+  hostActionBusy,
 }: {
   players: LiarPlayerRow[];
   readyByPlayerId?: Record<string, boolean>;
@@ -300,6 +372,13 @@ function LiarPlayerArena({
   sideChatBubbles?: { key: string; playerId: string; text: string; seq?: number }[];
   phase?: GamePhase;
   currentSpeakerPlayerId?: string | null;
+  viewerIsHost?: boolean;
+  viewerPlayerId?: string;
+  hostMenuPlayerId?: string | null;
+  setHostMenuPlayerId?: (id: string | null) => void;
+  onKickPlayer?: (targetPlayerId: string) => void;
+  onAssignHost?: (targetPlayerId: string) => void;
+  hostActionBusy?: boolean;
 }): ReactNode {
   const { left, right } = splitPlayersForArena(players);
   const rows = sideChatBubbles ?? [];
@@ -316,6 +395,22 @@ function LiarPlayerArena({
             sideChatBubbles={bubblesForPlayer(p.playerId, rows)}
             phase={phase}
             currentSpeakerPlayerId={currentSpeakerPlayerId}
+            viewerIsHost={viewerIsHost}
+            viewerPlayerId={viewerPlayerId}
+            menuOpen={hostMenuPlayerId != null && hostMenuPlayerId === p.playerId}
+            busy={hostActionBusy}
+            onToggleMenu={() => {
+              if (!setHostMenuPlayerId) return;
+              setHostMenuPlayerId(hostMenuPlayerId === p.playerId ? null : p.playerId);
+            }}
+            onKick={() => {
+              setHostMenuPlayerId?.(null);
+              onKickPlayer?.(p.playerId);
+            }}
+            onAssignHost={() => {
+              setHostMenuPlayerId?.(null);
+              onAssignHost?.(p.playerId);
+            }}
           />
         ))}
       </div>
@@ -331,6 +426,22 @@ function LiarPlayerArena({
             sideChatBubbles={bubblesForPlayer(p.playerId, rows)}
             phase={phase}
             currentSpeakerPlayerId={currentSpeakerPlayerId}
+            viewerIsHost={viewerIsHost}
+            viewerPlayerId={viewerPlayerId}
+            menuOpen={hostMenuPlayerId != null && hostMenuPlayerId === p.playerId}
+            busy={hostActionBusy}
+            onToggleMenu={() => {
+              if (!setHostMenuPlayerId) return;
+              setHostMenuPlayerId(hostMenuPlayerId === p.playerId ? null : p.playerId);
+            }}
+            onKick={() => {
+              setHostMenuPlayerId?.(null);
+              onKickPlayer?.(p.playerId);
+            }}
+            onAssignHost={() => {
+              setHostMenuPlayerId?.(null);
+              onAssignHost?.(p.playerId);
+            }}
           />
         ))}
       </div>
@@ -467,7 +578,7 @@ function LiarRevealDrama({
   const line1 = `선택된 사람은 ${nominatedName}입니다.`;
   const en = eunNeun(nominatedName);
   const line2 = hit
-    ? `${nominatedName}${en} 라이어가 입니다.`
+    ? `${nominatedName}${en} 라이어 입니다.`
     : `${nominatedName}${en} 라이어가 아닙니다.`;
   const line3 = `라이어는.... ${trueName}입니다.`;
 
@@ -1109,6 +1220,22 @@ function LiarRoom(): ReactNode {
   const [keywordGuessBusy, setKeywordGuessBusy] = useState(false);
   const [lobbyReturnBusy, setLobbyReturnBusy] = useState(false);
   const keywordGuessPhaseEnteredRef = useRef(false);
+  const [hostMenuPlayerId, setHostMenuPlayerId] = useState<string | null>(null);
+  const [hostActionBusy, setHostActionBusy] = useState(false);
+
+  const leaveToRoomList = useCallback(async () => {
+    if (!playerId || !roomCode.trim()) {
+      navigate("/liar/home", { replace: true });
+      return;
+    }
+    try {
+      await liarLeaveRoom({ roomCode: roomCode.trim(), playerId });
+    } catch {
+      /* ignore */
+    } finally {
+      navigate("/liar/home", { replace: true });
+    }
+  }, [navigate, playerId, roomCode]);
 
   const refresh = useCallback(async () => {
     if (!roomCode.trim() || !playerId) return;
@@ -1127,6 +1254,17 @@ function LiarRoom(): ReactNode {
     if (!displayName.trim() || !playerId) return;
     void refresh();
   }, [displayName, playerId, refresh]);
+
+  // 강퇴/퇴장 등으로 방에서 제외되면 방 목록으로 이동
+  useEffect(() => {
+    if (!snap) return;
+    if (!playerId || !roomCode.trim()) return;
+    const inSeat = snap.players.some((p) => p.playerId === playerId);
+    const inSpectator = snap.spectators.some((p) => p.playerId === playerId);
+    if (!inSeat && !inSpectator) {
+      navigate("/liar/home", { replace: true });
+    }
+  }, [snap, playerId, roomCode, navigate]);
 
   useEffect(() => {
     if (!roomCode.trim() || !playerId) return;
@@ -1225,13 +1363,15 @@ function LiarRoom(): ReactNode {
         const row = newRows[i]!;
         const key = `dc-${row.atEpochMs}-${row.playerId}-${discussionChatSeenRef.current + i}-${row.text.slice(0, 16)}`;
         const seq = ++discussionBubbleSeqRef.current;
-        setDiscussionSideBubbles((prev) => [
-          ...prev,
-          { key, playerId: row.playerId, text: row.text, seq },
-        ]);
+        setDiscussionSideBubbles((prev) => {
+          const mine = prev.filter((b) => b.playerId === row.playerId);
+          const others = prev.filter((b) => b.playerId !== row.playerId);
+          const keepMine = mine.slice(Math.max(0, mine.length - 2)); // 기존 2개만 유지 → 새로 1개 추가 = 최대 3
+          return [...others, ...keepMine, { key, playerId: row.playerId, text: row.text, seq }];
+        });
         window.setTimeout(() => {
           setDiscussionSideBubbles((prev) => prev.filter((b) => b.key !== key));
-        }, 3000);
+        }, 4500);
       }
     }
     discussionChatSeenRef.current = chat.length;
@@ -1258,13 +1398,15 @@ function LiarRoom(): ReactNode {
         const row = newRows[i]!;
         const key = `lc-${row.atEpochMs}-${row.playerId}-${lobbyChatSeenRef.current + i}-${row.text.slice(0, 16)}`;
         const seq = ++lobbyBubbleSeqRef.current;
-        setLobbySideBubbles((prev) => [
-          ...prev,
-          { key, playerId: row.playerId, text: row.text, seq },
-        ]);
+        setLobbySideBubbles((prev) => {
+          const mine = prev.filter((b) => b.playerId === row.playerId);
+          const others = prev.filter((b) => b.playerId !== row.playerId);
+          const keepMine = mine.slice(Math.max(0, mine.length - 2)); // 최대 3개
+          return [...others, ...keepMine, { key, playerId: row.playerId, text: row.text, seq }];
+        });
         window.setTimeout(() => {
           setLobbySideBubbles((prev) => prev.filter((b) => b.key !== key));
-        }, 3000);
+        }, 4500);
       }
     }
     lobbyChatSeenRef.current = chat.length;
@@ -1286,6 +1428,54 @@ function LiarRoom(): ReactNode {
   }, [snap, playerId]);
 
   const host = snap && snap.hostPlayerId === playerId;
+  const viewerIsHost = Boolean(host && !snap?.spectator);
+
+  useEffect(() => {
+    // 단계 변경 등으로 UI가 바뀌면 메뉴 닫기
+    setHostMenuPlayerId(null);
+  }, [snap?.phase, snap?.version]);
+
+  const kickPlayer = useCallback(
+    async (targetPlayerId: string) => {
+      if (!snap || !viewerIsHost || hostActionBusy) return;
+      setErr(null);
+      setHostActionBusy(true);
+      try {
+        await liarKickPlayer({
+          roomCode: roomCode.trim(),
+          playerId,
+          targetPlayerId,
+        });
+        await refresh();
+      } catch (e) {
+        setErr(e instanceof Error ? e.message : "강퇴에 실패했습니다.");
+      } finally {
+        setHostActionBusy(false);
+      }
+    },
+    [snap, viewerIsHost, hostActionBusy, roomCode, playerId, refresh],
+  );
+
+  const assignHost = useCallback(
+    async (targetPlayerId: string) => {
+      if (!snap || !viewerIsHost || hostActionBusy) return;
+      setErr(null);
+      setHostActionBusy(true);
+      try {
+        await liarTransferHost({
+          roomCode: roomCode.trim(),
+          playerId,
+          targetPlayerId,
+        });
+        await refresh();
+      } catch (e) {
+        setErr(e instanceof Error ? e.message : "방장 임명에 실패했습니다.");
+      } finally {
+        setHostActionBusy(false);
+      }
+    },
+    [snap, viewerIsHost, hostActionBusy, roomCode, playerId, refresh],
+  );
 
   const liarMissVoteFlow =
     snap != null &&
@@ -1468,13 +1658,16 @@ function LiarRoom(): ReactNode {
           <span className="liar-room-code">{roomCode.trim()}</span>
           <span className="liar-room-title">{roomTitle}</span>
         </div>
-        <button
-          type="button"
-          className="liar-link"
-          onClick={() => navigate("/liar/home")}
-        >
-          ← 로비
-        </button>
+        <div className="liar-room-top-right">
+          <button
+            type="button"
+            className="liar-link"
+            onClick={() => void leaveToRoomList()}
+          >
+            ← 로비
+          </button>
+          <span className="liar-room-me">{displayName}</span>
+        </div>
       </header>
 
       {snap?.phase === "SPEAKING" && snap.you.canSpeak && !snap.spectator && (
@@ -1528,6 +1721,13 @@ function LiarRoom(): ReactNode {
                 players={snap.players}
                 readyByPlayerId={snap.readyByPlayerId}
                 sideChatBubbles={lobbySideBubbles}
+                viewerIsHost={viewerIsHost}
+                viewerPlayerId={playerId}
+                hostMenuPlayerId={hostMenuPlayerId}
+                setHostMenuPlayerId={setHostMenuPlayerId}
+                onKickPlayer={(id) => void kickPlayer(id)}
+                onAssignHost={(id) => void assignHost(id)}
+                hostActionBusy={hostActionBusy}
               >
                 <div className="liar-subject-vote">
                   <h3 className="liar-subtitle liar-subtitle--center">주제 투표</h3>
@@ -1668,8 +1868,18 @@ function LiarRoom(): ReactNode {
                 sideChatBubbles={
                   snap.phase === "DISCUSSION" ? discussionSideBubbles : undefined
                 }
+                viewerIsHost={viewerIsHost}
+                viewerPlayerId={playerId}
+                hostMenuPlayerId={hostMenuPlayerId}
+                setHostMenuPlayerId={setHostMenuPlayerId}
+                onKickPlayer={(id) => void kickPlayer(id)}
+                onAssignHost={(id) => void assignHost(id)}
+                hostActionBusy={hostActionBusy}
               >
-                <section className="liar-section liar-section--stage liar-section--stage--arena">
+                <section
+                  key={`stage-${snap.phase}`}
+                  className="liar-section liar-section--stage liar-section--stage--arena"
+                >
                   {snap.phase !== "DISCUSSION" && (
                     <h3 className="liar-subtitle liar-subtitle--center">
                       {snap.phase === "SPEAKING"
@@ -1697,6 +1907,21 @@ function LiarRoom(): ReactNode {
                         deadlineMs={snap.discussionDeadlineEpochMs}
                         label="토론 남은 시간"
                       />
+                      <ul className="liar-speech-stage liar-speech-stage--discussion">
+                        {snap.speeches.length === 0 ? (
+                          <li className="liar-speech-empty">아직 발언이 없습니다.</li>
+                        ) : (
+                          (() => {
+                            const s = snap.speeches[snap.speeches.length - 1]!;
+                            return (
+                              <li key={s.sequence} className="liar-speech-line">
+                                <span className="liar-speech-name">{s.displayName}</span>
+                                <span className="liar-speech-text">{s.text}</span>
+                              </li>
+                            );
+                          })()
+                        )}
+                      </ul>
                     </div>
                   ) : (
                     <ul className="liar-speech-stage">
@@ -1926,7 +2151,7 @@ function LiarRoom(): ReactNode {
                       lobbyReturnBusy={lobbyReturnBusy}
                       onSubmitKeywordGuess={() => void submitKeywordGuess()}
                       onBackToLobby={() => void returnToRoomLobby()}
-                      onLeaveToRoomList={() => navigate("/liar/home", { replace: true })}
+                      onLeaveToRoomList={() => void leaveToRoomList()}
                       onRevealMissAnimationComplete={handleRevealMissComplete}
                     />
                   )}

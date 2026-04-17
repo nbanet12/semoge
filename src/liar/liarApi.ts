@@ -67,6 +67,47 @@ export async function liarJoinRoom(params: {
   if (!res.ok) throw new Error(await parseErr(res));
 }
 
+export async function liarLeaveRoom(params: {
+  roomCode: string;
+  playerId: string;
+}): Promise<void> {
+  const base = liarApiBase();
+  const res = await fetch(`${base}/api/liar/rooms/${params.roomCode}/leave`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ playerId: params.playerId }),
+  });
+  if (!res.ok) throw new Error(await parseErr(res));
+}
+
+export async function liarKickPlayer(params: {
+  roomCode: string;
+  playerId: string;
+  targetPlayerId: string;
+}): Promise<void> {
+  const base = liarApiBase();
+  const res = await fetch(`${base}/api/liar/rooms/${params.roomCode}/kick`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ playerId: params.playerId, targetPlayerId: params.targetPlayerId }),
+  });
+  if (!res.ok) throw new Error(await parseErr(res));
+}
+
+export async function liarTransferHost(params: {
+  roomCode: string;
+  playerId: string;
+  targetPlayerId: string;
+}): Promise<void> {
+  const base = liarApiBase();
+  const res = await fetch(`${base}/api/liar/rooms/${params.roomCode}/transfer-host`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ playerId: params.playerId, targetPlayerId: params.targetPlayerId }),
+  });
+  if (!res.ok) throw new Error(await parseErr(res));
+}
+
 export async function liarSnapshot(
   roomCode: string,
   playerId: string,

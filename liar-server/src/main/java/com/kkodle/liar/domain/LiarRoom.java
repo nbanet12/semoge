@@ -14,7 +14,7 @@ public class LiarRoom {
   public final String code;
   /** 방 제목 (로비 목록·헤더 표시) */
   public final String roomName;
-  public final String hostPlayerId;
+  public volatile String hostPlayerId;
   public volatile GamePhase phase = GamePhase.LOBBY;
   public final List<SeatPlayer> players = new CopyOnWriteArrayList<>();
   public final List<Spectator> spectators = new CopyOnWriteArrayList<>();
