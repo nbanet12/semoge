@@ -5,6 +5,7 @@ import com.kkodle.liar.api.dto.DecisionVoteRequest;
 import com.kkodle.liar.api.dto.CreateRoomRequest;
 import com.kkodle.liar.api.dto.CreateRoomResponse;
 import com.kkodle.liar.api.dto.JoinRoomRequest;
+import com.kkodle.liar.api.dto.KeywordGuessRequest;
 import com.kkodle.liar.api.dto.LiarVoteRequest;
 import com.kkodle.liar.api.dto.ReadyRequest;
 import com.kkodle.liar.api.dto.RoomSummaryItem;
@@ -111,6 +112,29 @@ public class LiarRoomController {
   public ResponseEntity<Void> liarVote(
       @PathVariable String code, @RequestBody LiarVoteRequest body) {
     roomService.liarVote(code, body.playerId(), body.targetPlayerId());
+    return ResponseEntity.ok().build();
+  }
+
+  @PostMapping("/rooms/{code}/guess-keyword")
+  public ResponseEntity<Void> guessKeyword(
+      @PathVariable String code, @RequestBody KeywordGuessRequest body) {
+    roomService.guessKeyword(code, body.playerId(), body.guess());
+    return ResponseEntity.ok().build();
+  }
+
+  /** 지명 오답 REVEAL 연출 직후 → 제시어 맞추기 단계(클라이언트 주도) */
+  @PostMapping("/rooms/{code}/advance-reveal-miss")
+  public ResponseEntity<Void> advanceRevealMiss(
+      @PathVariable String code, @RequestBody StartRequest body) {
+    roomService.advanceRevealMissToGuess(code, body.playerId());
+    return ResponseEntity.ok().build();
+  }
+
+  /** 게임 종료 후 같은 방 코드의 로비(주제 선택)로 */
+  @PostMapping("/rooms/{code}/return-to-lobby")
+  public ResponseEntity<Void> returnToLobby(
+      @PathVariable String code, @RequestBody StartRequest body) {
+    roomService.returnToLobby(code, body.playerId());
     return ResponseEntity.ok().build();
   }
 }

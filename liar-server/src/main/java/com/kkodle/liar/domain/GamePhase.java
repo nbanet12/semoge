@@ -10,5 +10,7 @@ public enum GamePhase {
   LIAR_VOTE,
   /** 지명 결과·정체 공개 */
   REVEAL,
+  /** 지명 오답 후: 실제 라이어가 제시어(키워드)를 맞추는 단계 */
+  LIAR_KEYWORD_GUESS,
   ENDED
 }

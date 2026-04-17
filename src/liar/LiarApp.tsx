@@ -10,15 +10,18 @@ import {
 import { CATCHMIND_NICKNAMES } from "../catchmind/nicknames";
 import { issueNewPlayerId, loadPlayerId, savePlayerProfile } from "../game/playerProfile";
 import {
+  liarAdvanceRevealMiss,
   liarChat,
   liarCreateRoom,
   liarDecisionVote,
   liarFetchSubjects,
+  liarGuessKeyword,
   liarJoinRoom,
   liarLiarVote,
   liarListRooms,
   liarOpenDecisionVote,
   liarReady,
+  liarReturnToLobby,
   liarSnapshot,
   liarSpeak,
   liarStart,
@@ -349,6 +352,8 @@ function phaseLabel(p: GamePhase): string {
       return "라이어 지명";
     case "REVEAL":
       return "결과 공개";
+    case "LIAR_KEYWORD_GUESS":
+      return "제시어 맞추기";
     case "ENDED":
       return "종료";
     default:
@@ -404,21 +409,53 @@ function LiarRevealCountdown({
 const REVEAL_TYPE_MS = 38;
 const REVEAL_PAUSE_MS = 520;
 
-/** 지명 공개: 타이포 연출 + 오답 시 검정 화면 라이어 공개 */
+const GUESS_WAIT_BASE = "라이어가 제시어를 맞추는 중입니다";
+const GUESS_WAIT_DOT_MS = 520;
+
+/** 지명 공개: 타이포 연출 + 오답 시 검정 화면에서 제시어 맞추기 */
 function LiarRevealDrama({
   players,
   nominatedPlayerId,
   trueLiarPlayerId,
   revealDeadlineMs,
   showCountdown,
-  onGoHome,
+  revealPhase,
+  guessPhase,
+  endedAfterKeywordGuess,
+  endedGuessWon,
+  endedKeyword,
+  spectator,
+  youLiar,
+  keywordGuessDraft,
+  onKeywordGuessDraftChange,
+  keywordGuessBusy,
+  lobbyReturnBusy,
+  onSubmitKeywordGuess,
+  onBackToLobby,
+  onLeaveToRoomList,
+  onRevealMissAnimationComplete,
 }: {
   players: LiarPlayerRow[];
   nominatedPlayerId: string | null | undefined;
   trueLiarPlayerId: string | null | undefined;
   revealDeadlineMs: number | null | undefined;
   showCountdown: boolean;
-  onGoHome: () => void;
+  revealPhase: boolean;
+  guessPhase: boolean;
+  /** 지명 오답 → 제시어 맞추기 후 ENDED(성공/실패) 검정 결과 화면 */
+  endedAfterKeywordGuess: boolean;
+  endedGuessWon: boolean | null;
+  endedKeyword: string | null;
+  spectator: boolean;
+  youLiar: boolean;
+  keywordGuessDraft: string;
+  onKeywordGuessDraftChange: (v: string) => void;
+  keywordGuessBusy: boolean;
+  lobbyReturnBusy: boolean;
+  onSubmitKeywordGuess: () => void;
+  onBackToLobby: () => void;
+  onLeaveToRoomList: () => void;
+  onRevealMissAnimationComplete: () => Promise<void>;
 }): ReactNode {
   const nominatedName = displayNameById(players, nominatedPlayerId);
   const trueName = displayNameById(players, trueLiarPlayerId);
@@ -430,7 +467,7 @@ function LiarRevealDrama({
   const line1 = `선택된 사람은 ${nominatedName}입니다.`;
   const en = eunNeun(nominatedName);
   const line2 = hit
-    ? `${nominatedName}${en} 라이어가 맞습니다.`
+    ? `${nominatedName}${en} 라이어가 입니다.`
     : `${nominatedName}${en} 라이어가 아닙니다.`;
   const line3 = `라이어는.... ${trueName}입니다.`;
 
@@ -440,24 +477,56 @@ function LiarRevealDrama({
   const [showBlack, setShowBlack] = useState(false);
   const [blackVisible, setBlackVisible] = useState(false);
   const [showHome, setShowHome] = useState(false);
+  const missAdvanceSentRef = useRef(false);
+  const [guessWaitDots, setGuessWaitDots] = useState(1);
 
+  /** 비라이어·관전: 제시어 맞추는 중 로딩 문구(점 순환) */
   useEffect(() => {
+    if (!guessPhase || hit || endedAfterKeywordGuess) return;
+    if (!spectator && youLiar) return;
+    setGuessWaitDots(1);
+    const t = window.setInterval(() => {
+      setGuessWaitDots((d) => (d >= 3 ? 1 : d + 1));
+    }, GUESS_WAIT_DOT_MS);
+    return () => window.clearInterval(t);
+  }, [guessPhase, hit, endedAfterKeywordGuess, spectator, youLiar]);
+
+  const sleep = (ms: number, cancelled: () => boolean) =>
+    new Promise<void>((resolve) => {
+      window.setTimeout(() => {
+        if (!cancelled()) resolve();
+      }, ms);
+    });
+
+  const typeLine = async (
+    full: string,
+    set: (s: string) => void,
+    cancelled: () => boolean,
+  ) => {
+    for (let i = 1; i <= full.length; i++) {
+      if (cancelled()) return;
+      set(full.slice(0, i));
+      await sleep(REVEAL_TYPE_MS, cancelled);
+    }
+  };
+
+  /** 지명 오답 + 제시어 단계 / ENDED 결과: 검정 유지 */
+  useEffect(() => {
+    if (hit) return;
+    if (!guessPhase && !endedAfterKeywordGuess) return;
+    setTyped1(line1);
+    setTyped2(line2);
+    setTyped3(line3);
+    setShowBlack(true);
+    setBlackVisible(true);
+  }, [guessPhase, endedAfterKeywordGuess, hit, line1, line2, line3]);
+
+  /** 지명 성공 REVEAL: 타이핑 연출 후 버튼 */
+  useEffect(() => {
+    if (!hit) return;
+    if (!revealPhase || guessPhase) return;
     let cancelled = false;
-
-    const sleep = (ms: number) =>
-      new Promise<void>((resolve) => {
-        window.setTimeout(() => {
-          if (!cancelled) resolve();
-        }, ms);
-      });
-
-    const typeLine = async (full: string, set: (s: string) => void) => {
-      for (let i = 1; i <= full.length; i++) {
-        if (cancelled) return;
-        set(full.slice(0, i));
-        await sleep(REVEAL_TYPE_MS);
-      }
-    };
+    const isCancelled = () => cancelled;
 
     void (async () => {
       setTyped1("");
@@ -466,30 +535,14 @@ function LiarRevealDrama({
       setShowBlack(false);
       setBlackVisible(false);
       setShowHome(false);
-      await typeLine(line1, setTyped1);
+      await typeLine(line1, setTyped1, isCancelled);
       if (cancelled) return;
-      await sleep(REVEAL_PAUSE_MS);
-      await typeLine(line2, setTyped2);
+      await sleep(REVEAL_PAUSE_MS, isCancelled);
+      await typeLine(line2, setTyped2, isCancelled);
       if (cancelled) return;
-      await sleep(REVEAL_PAUSE_MS);
-      if (!hit) {
-        await sleep(450);
-        if (cancelled) return;
-        setShowBlack(true);
-        await sleep(200);
-        if (cancelled) return;
-        setBlackVisible(true);
-        await sleep(700);
-        if (cancelled) return;
-        await typeLine(line3, setTyped3);
-        if (cancelled) return;
-        await sleep(500);
-        if (cancelled) return;
-        setShowHome(true);
-        return;
-      }
+      await sleep(REVEAL_PAUSE_MS, isCancelled);
       if (cancelled) return;
-      await sleep(450);
+      await sleep(450, isCancelled);
       if (cancelled) return;
       setShowHome(true);
     })();
@@ -497,18 +550,79 @@ function LiarRevealDrama({
     return () => {
       cancelled = true;
     };
-  }, [line1, line2, line3, hit]);
+  }, [revealPhase, guessPhase, hit, line1, line2]);
+
+  /** 지명 오답 REVEAL: 검정 + 라이어 공개 후 곧바로 서버에 제시어 단계 요청 */
+  useEffect(() => {
+    if (hit || guessPhase) return;
+    if (!revealPhase) return;
+    missAdvanceSentRef.current = false;
+    let cancelled = false;
+    const isCancelled = () => cancelled;
+
+    void (async () => {
+      setTyped1("");
+      setTyped2("");
+      setTyped3("");
+      setShowBlack(false);
+      setBlackVisible(false);
+      setShowHome(false);
+      await typeLine(line1, setTyped1, isCancelled);
+      if (cancelled) return;
+      await sleep(REVEAL_PAUSE_MS, isCancelled);
+      await typeLine(line2, setTyped2, isCancelled);
+      if (cancelled) return;
+      await sleep(REVEAL_PAUSE_MS, isCancelled);
+      await sleep(450, isCancelled);
+      if (cancelled) return;
+      setShowBlack(true);
+      await sleep(200, isCancelled);
+      if (cancelled) return;
+      setBlackVisible(true);
+      await sleep(700, isCancelled);
+      if (cancelled) return;
+      await typeLine(line3, setTyped3, isCancelled);
+      if (cancelled) return;
+      await sleep(500, isCancelled);
+      if (cancelled) return;
+      if (missAdvanceSentRef.current) return;
+      missAdvanceSentRef.current = true;
+      try {
+        await onRevealMissAnimationComplete();
+      } catch {
+        missAdvanceSentRef.current = false;
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [revealPhase, guessPhase, hit, line1, line2, line3, onRevealMissAnimationComplete]);
 
   if (nominatedPlayerId == null || nominatedPlayerId === "") {
     return null;
   }
+
+  const blackOverlayOn =
+    !hit &&
+    (guessPhase ||
+      endedAfterKeywordGuess ||
+      (showBlack && blackVisible));
 
   return (
     <div className="liar-reveal-drama">
       {showCountdown && (
         <LiarRevealCountdown deadlineMs={revealDeadlineMs} />
       )}
-      <div className="liar-reveal-drama-stage" aria-live="polite">
+      <div
+        className={[
+          "liar-reveal-drama-stage",
+          blackOverlayOn ? "liar-reveal-drama-stage--behind-black" : "",
+        ]
+          .filter(Boolean)
+          .join(" ")}
+        aria-live="polite"
+      >
         <p className="liar-reveal-drama-line liar-reveal-drama-line--1">{typed1}</p>
         <p
           className={[
@@ -525,52 +639,224 @@ function LiarRevealDrama({
 
       {showHome && hit && (
         <div className="liar-reveal-drama-actions">
-          <button
-            type="button"
-            className="liar-primary liar-reveal-home-btn"
-            onClick={onGoHome}
-          >
-            메인으로 돌아가기
-          </button>
-          <p className="liar-reveal-home-hint">
-            라이어 게임 로비(방 목록)로 이동합니다.
-          </p>
+          {spectator ? (
+            <p className="liar-muted liar-ended-screen-spec">
+              관전 중에는 대기 화면으로 돌아갈 수 없습니다.
+            </p>
+          ) : (
+            <>
+              <button
+                type="button"
+                className="liar-primary liar-reveal-home-btn"
+                onClick={onBackToLobby}
+              >
+                메인으로 돌아가기
+              </button>
+              <p className="liar-reveal-home-hint">
+              </p>
+            </>
+          )}
         </div>
       )}
 
-      {showBlack &&
+      {blackOverlayOn &&
         createPortal(
           <div
             className={[
               "liar-reveal-black",
-              blackVisible ? "liar-reveal-black--on" : "",
+              guessPhase || endedAfterKeywordGuess || blackVisible
+                ? "liar-reveal-black--on"
+                : "",
             ]
               .filter(Boolean)
               .join(" ")}
             role="dialog"
             aria-modal="true"
-            aria-label="라이어 공개"
+            aria-label={
+              endedAfterKeywordGuess
+                ? "게임 결과"
+                : guessPhase
+                  ? "제시어 맞추기"
+                  : "라이어 공개"
+            }
           >
-            <div className="liar-reveal-black-inner">
+            <div
+              className={[
+                "liar-reveal-black-inner",
+                guessPhase || endedAfterKeywordGuess
+                  ? "liar-reveal-black-inner--guess"
+                  : "",
+              ]
+                .filter(Boolean)
+                .join(" ")}
+            >
               <p className="liar-reveal-black-text">{typed3}</p>
-              {showHome && !hit && (
-                <div className="liar-reveal-black-actions">
-                  <button
-                    type="button"
-                    className="liar-reveal-black-home-btn"
-                    onClick={onGoHome}
-                  >
-                    메인으로 돌아가기
-                  </button>
-                  <p className="liar-reveal-black-hint">
-                    라이어 게임 로비(방 목록)로 이동합니다.
-                  </p>
-                </div>
-              )}
+              {endedAfterKeywordGuess ? (
+                <>
+                  {endedGuessWon === true ? (
+                    <p className="liar-reveal-black-wait" role="status">
+                      라이어가 제시어를 맞췄습니다.
+                    </p>
+                  ) : (
+                    <>
+                      <p className="liar-reveal-black-wait" role="status">
+                        라이어가 제시어를 맞추지 못했습니다.
+                      </p>
+                      {endedKeyword != null && endedKeyword !== "" ? (
+                        <p
+                          className="liar-reveal-black-wait liar-reveal-black-wait--keyword"
+                          role="status"
+                        >
+                          제시어는 「{endedKeyword}」입니다.
+                        </p>
+                      ) : (
+                        <p className="liar-reveal-black-wait liar-reveal-black-wait--muted">
+                          제시어를 확인할 수 없습니다.
+                        </p>
+                      )}
+                    </>
+                  )}
+                  <div className="liar-reveal-black-guess-actions">
+                    {spectator ? (
+                      <button
+                        type="button"
+                        className="liar-reveal-black-home-btn"
+                        onClick={onLeaveToRoomList}
+                      >
+                        로비로 나가기
+                      </button>
+                    ) : (
+                      <>
+                        <button
+                          type="button"
+                          className="liar-reveal-black-home-btn"
+                          disabled={lobbyReturnBusy}
+                          onClick={onBackToLobby}
+                        >
+                          메인으로 돌아가기
+                        </button>
+                        <p className="liar-reveal-black-ended-hint">
+                          이 방의 처음 화면(주제 선택)으로 돌아가요.
+                        </p>
+                      </>
+                    )}
+                  </div>
+                </>
+              ) : guessPhase ? (
+                <>
+                  {!spectator && youLiar ? (
+                    <div className="liar-reveal-black-guess-liar">
+                      <p className="liar-reveal-black-wait liar-reveal-black-wait--liar">
+                        라이어는 제시어를 맞추세요.
+                      </p>
+                      <div className="liar-reveal-black-guess-row">
+                        <input
+                          className="liar-reveal-black-input"
+                          value={keywordGuessDraft}
+                          onChange={(e) => onKeywordGuessDraftChange(e.target.value)}
+                          maxLength={80}
+                          placeholder="제시어 입력"
+                          onKeyDown={(e) => {
+                            if (e.key !== "Enter" || e.shiftKey) return;
+                            if (e.nativeEvent.isComposing) return;
+                            e.preventDefault();
+                            e.stopPropagation();
+                            onSubmitKeywordGuess();
+                          }}
+                        />
+                        <button
+                          type="button"
+                          className="liar-reveal-black-submit"
+                          disabled={
+                            keywordGuessBusy || keywordGuessDraft.trim() === ""
+                          }
+                          onClick={onSubmitKeywordGuess}
+                        >
+                          제출
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <p className="liar-reveal-black-wait" role="status">
+                      {`${GUESS_WAIT_BASE}${".".repeat(guessWaitDots)}`}
+                    </p>
+                  )}
+                </>
+              ) : null}
             </div>
           </div>,
           document.body,
         )}
+    </div>
+  );
+}
+
+/** ENDED: 최종 문구 + 같은 방 로비로 복귀 */
+function LiarEndedScreen({
+  players,
+  nominatedPlayerId,
+  trueLiarPlayerId,
+  liarKeywordGuessWon,
+  keyword,
+  spectator,
+  lobbyReturnBusy,
+  onBackToLobby,
+}: {
+  players: LiarPlayerRow[];
+  nominatedPlayerId?: string | null;
+  trueLiarPlayerId?: string | null;
+  liarKeywordGuessWon?: boolean | null;
+  keyword: string | null;
+  spectator: boolean;
+  lobbyReturnBusy: boolean;
+  onBackToLobby: () => void;
+}): ReactNode {
+  const nominatedName = displayNameById(players, nominatedPlayerId);
+  const hitVote =
+    nominatedPlayerId != null &&
+    trueLiarPlayerId != null &&
+    nominatedPlayerId === trueLiarPlayerId;
+
+  let title: string;
+  let detail: string | null = null;
+  if (liarKeywordGuessWon === true) {
+    title = "라이어가 제시어를 맞췄습니다.";
+  } else if (liarKeywordGuessWon === false) {
+    title = "라이어가 제시어를 맞추지 못했습니다.";
+    detail =
+      keyword != null && keyword !== ""
+        ? `제시어는 「${keyword}」입니다.`
+        : "제시어를 확인할 수 없습니다.";
+  } else if (hitVote) {
+    title = "라이어를 찾아냈습니다!";
+    const en = eunNeun(nominatedName);
+    detail = `${nominatedName}${en} 라이어가 입니다.`;
+  } else {
+    title = "게임이 종료되었습니다.";
+  }
+
+  return (
+    <div className="liar-ended-screen" role="status">
+      <p className="liar-ended-screen-title">{title}</p>
+      {detail ? <p className="liar-ended-screen-detail">{detail}</p> : null}
+      {spectator ? (
+        <p className="liar-muted liar-ended-screen-spec">
+          관전 중에는 대기 화면으로 돌아갈 수 없습니다.
+        </p>
+      ) : (
+        <>
+          <button
+            type="button"
+            className="liar-primary liar-ended-screen-btn"
+            disabled={lobbyReturnBusy}
+            onClick={onBackToLobby}
+          >
+            메인으로 돌아가기
+          </button>
+          <p className="liar-reveal-home-hint">
+          </p>
+        </>
+      )}
     </div>
   );
 }
@@ -809,8 +1095,20 @@ function LiarRoom(): ReactNode {
   >([]);
   const discussionChatSeenRef = useRef<number | null>(null);
   const discussionBubbleSeqRef = useRef(0);
+  const [lobbySideBubbles, setLobbySideBubbles] = useState<
+    { key: string; playerId: string; text: string; seq: number }[]
+  >([]);
+  const lobbyChatSeenRef = useRef<number | null>(null);
+  const lobbyBubbleSeqRef = useRef(0);
   const [chatFullOpen, setChatFullOpen] = useState(false);
   const chatSendingRef = useRef(false);
+  /** LIAR_VOTE: 서버 전송 전 지목 후보(확정 버튼 전까지 변경 가능) */
+  const [liarVotePick, setLiarVotePick] = useState<string | null>(null);
+  const liarVotePrevPhaseRef = useRef<GamePhase | undefined>(undefined);
+  const [keywordGuessDraft, setKeywordGuessDraft] = useState("");
+  const [keywordGuessBusy, setKeywordGuessBusy] = useState(false);
+  const [lobbyReturnBusy, setLobbyReturnBusy] = useState(false);
+  const keywordGuessPhaseEnteredRef = useRef(false);
 
   const refresh = useCallback(async () => {
     if (!roomCode.trim() || !playerId) return;
@@ -838,8 +1136,66 @@ function LiarRoom(): ReactNode {
     return unsub;
   }, [roomCode, playerId, refresh]);
 
+  const returnToRoomLobby = useCallback(async () => {
+    if (!playerId || !roomCode.trim()) return;
+    setErr(null);
+    setLobbyReturnBusy(true);
+    try {
+      await liarReturnToLobby({ roomCode: roomCode.trim(), playerId });
+      await refresh();
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : "돌아가지 못했습니다.");
+    } finally {
+      setLobbyReturnBusy(false);
+    }
+  }, [playerId, roomCode, refresh]);
+
+  const advanceRevealMissAfterAnimation = useCallback(async () => {
+    if (!playerId || !roomCode.trim()) return;
+    await liarAdvanceRevealMiss({ roomCode: roomCode.trim(), playerId });
+    await refresh();
+  }, [playerId, roomCode, refresh]);
+
+  const handleRevealMissComplete = useCallback(async () => {
+    try {
+      await advanceRevealMissAfterAnimation();
+    } catch (e) {
+      setErr(
+        e instanceof Error ? e.message : "다음 단계로 넘어가지 못했습니다.",
+      );
+      throw e;
+    }
+  }, [advanceRevealMissAfterAnimation]);
+
+  const submitKeywordGuess = useCallback(async () => {
+    const g = keywordGuessDraft.trim();
+    if (!g || !playerId || !roomCode.trim() || keywordGuessBusy) return;
+    setErr(null);
+    setKeywordGuessBusy(true);
+    try {
+      await liarGuessKeyword({ roomCode: roomCode.trim(), playerId, guess: g });
+      await refresh();
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : "제출하지 못했습니다.");
+    } finally {
+      setKeywordGuessBusy(false);
+    }
+  }, [keywordGuessDraft, playerId, roomCode, keywordGuessBusy, refresh]);
+
   useEffect(() => {
-    if (snap?.phase !== "LOBBY") return;
+    if (snap?.phase !== "LIAR_KEYWORD_GUESS") {
+      keywordGuessPhaseEnteredRef.current = false;
+      return;
+    }
+    if (!keywordGuessPhaseEnteredRef.current) {
+      keywordGuessPhaseEnteredRef.current = true;
+      setKeywordGuessDraft("");
+    }
+  }, [snap?.phase]);
+
+  useEffect(() => {
+    const rta = Boolean(snap?.you.returnedToLobbyAfterGame);
+    if (snap?.phase !== "LOBBY" && !rta) return;
     void (async () => {
       try {
         const list = await liarFetchSubjects();
@@ -848,7 +1204,7 @@ function LiarRoom(): ReactNode {
         /* ignore */
       }
     })();
-  }, [snap?.phase]);
+  }, [snap?.phase, snap?.you.returnedToLobbyAfterGame]);
 
   /** 토론: 새 채팅만 아바타 옆 말풍선으로 표시 후 3초 뒤 제거 */
   useEffect(() => {
@@ -881,11 +1237,61 @@ function LiarRoom(): ReactNode {
     discussionChatSeenRef.current = chat.length;
   }, [snap?.phase, snap?.chat]);
 
+  /** 로비: 새 채팅만 아바타 옆 말풍선으로 표시 후 3초 뒤 제거 */
+  useEffect(() => {
+    const rta = Boolean(snap?.you.returnedToLobbyAfterGame);
+    if (snap?.phase !== "LOBBY" && !rta) {
+      lobbyChatSeenRef.current = null;
+      lobbyBubbleSeqRef.current = 0;
+      setLobbySideBubbles([]);
+      return;
+    }
+    if (!snap) return;
+    const chat = snap.chat;
+    if (lobbyChatSeenRef.current === null) {
+      lobbyChatSeenRef.current = chat.length;
+      return;
+    }
+    if (chat.length > lobbyChatSeenRef.current) {
+      const newRows = chat.slice(lobbyChatSeenRef.current);
+      for (let i = 0; i < newRows.length; i++) {
+        const row = newRows[i]!;
+        const key = `lc-${row.atEpochMs}-${row.playerId}-${lobbyChatSeenRef.current + i}-${row.text.slice(0, 16)}`;
+        const seq = ++lobbyBubbleSeqRef.current;
+        setLobbySideBubbles((prev) => [
+          ...prev,
+          { key, playerId: row.playerId, text: row.text, seq },
+        ]);
+        window.setTimeout(() => {
+          setLobbySideBubbles((prev) => prev.filter((b) => b.key !== key));
+        }, 3000);
+      }
+    }
+    lobbyChatSeenRef.current = chat.length;
+  }, [snap?.phase, snap?.you.returnedToLobbyAfterGame, snap?.chat]);
+
   useEffect(() => {
     if (snap?.phase !== "DISCUSSION") setChatFullOpen(false);
   }, [snap?.phase]);
 
+  useEffect(() => {
+    if (!snap) return;
+    const phase = snap.phase;
+    const prev = liarVotePrevPhaseRef.current;
+    liarVotePrevPhaseRef.current = phase;
+    if (phase === "LIAR_VOTE" && prev !== "LIAR_VOTE") {
+      const voted = snap.liarVotes?.[playerId];
+      if (voted == null) setLiarVotePick(null);
+    }
+  }, [snap, playerId]);
+
   const host = snap && snap.hostPlayerId === playerId;
+
+  const liarMissVoteFlow =
+    snap != null &&
+    snap.nominatedPlayerId != null &&
+    snap.trueLiarPlayerId != null &&
+    snap.nominatedPlayerId !== snap.trueLiarPlayerId;
 
   const voteSubject = async (subject: string) => {
     const s = subject.trim();
@@ -1011,14 +1417,19 @@ function LiarRoom(): ReactNode {
 
   const roomTitle = snap?.roomName?.trim() || "라이어 방";
 
+  const returnedToLobbyAfterGame = Boolean(snap?.you.returnedToLobbyAfterGame);
+  const showLobbyLike =
+    snap?.phase === "LOBBY" || returnedToLobbyAfterGame;
+  const transitioningToLobby =
+    returnedToLobbyAfterGame && snap != null && snap.phase !== "LOBBY";
+
   const voteCounts = snap?.subjectVoteCounts ?? {};
   const notVotedPlayers =
-    snap && snap.phase === "LOBBY"
+    snap && showLobbyLike
       ? snap.players.filter((p) => !snap.readyByPlayerId[p.playerId])
       : [];
   const allVotedLobby =
     !!snap &&
-    snap.phase === "LOBBY" &&
     snap.players.length > 0 &&
     snap.players.every((p) => snap.readyByPlayerId[p.playerId]);
 
@@ -1053,6 +1464,10 @@ function LiarRoom(): ReactNode {
         .join(" ")}
     >
       <header className="liar-bar liar-room-top">
+        <div className="liar-room-head-text">
+          <span className="liar-room-code">{roomCode.trim()}</span>
+          <span className="liar-room-title">{roomTitle}</span>
+        </div>
         <button
           type="button"
           className="liar-link"
@@ -1060,25 +1475,11 @@ function LiarRoom(): ReactNode {
         >
           ← 로비
         </button>
-        <div className="liar-room-head-text">
-          <span className="liar-room-title">{roomTitle}</span>
-          <span className="liar-room-code">{roomCode.trim()}</span>
-        </div>
       </header>
 
       {snap?.phase === "SPEAKING" && snap.you.canSpeak && !snap.spectator && (
         <div className="liar-toast liar-toast--persistent" role="status">
           당신이 발언할 차례입니다
-        </div>
-      )}
-
-      {snap?.phase === "DISCUSSION" && (
-        <div className="liar-toast liar-toast--persistent liar-discussion-banner" role="status">
-          <p className="liar-discussion-banner-text">이제 자유롭게 의견을 나누세요</p>
-          <LiarSpeakTurnTimer
-            deadlineMs={snap.discussionDeadlineEpochMs}
-            label="토론 남은 시간"
-          />
         </div>
       )}
 
@@ -1088,11 +1489,23 @@ function LiarRoom(): ReactNode {
       {snap && (
         <>
           <p className="liar-phase">
-            단계: <strong>{phaseLabel(snap.phase)}</strong>
+            단계:{" "}
+            <strong>
+              {transitioningToLobby
+                ? "대기 (다음 게임 준비)"
+                : phaseLabel(snap.phase)}
+            </strong>
             {snap.spectator && " · 관전"}
           </p>
 
-          {snap.phase === "LOBBY" && (
+          {transitioningToLobby && (
+            <p className="liar-muted liar-lobby-wait-all" role="status">
+              다른 참가자가 모두 돌아가기를 누르면 전원이 함께 주제 선택 화면으로 넘어갑니다.
+              지금은 먼저 주제를 골라 둘 수 있어요.
+            </p>
+          )}
+
+          {showLobbyLike && (
             <div className="liar-lobby-pending" aria-live="polite">
               {notVotedPlayers.length > 0 ? (
                 <>
@@ -1109,11 +1522,12 @@ function LiarRoom(): ReactNode {
             </div>
           )}
 
-          {snap.phase === "LOBBY" && (
+          {showLobbyLike && (
             <section className="liar-section liar-section--lobby">
               <LiarPlayerArena
                 players={snap.players}
                 readyByPlayerId={snap.readyByPlayerId}
+                sideChatBubbles={lobbySideBubbles}
               >
                 <div className="liar-subject-vote">
                   <h3 className="liar-subtitle liar-subtitle--center">주제 투표</h3>
@@ -1158,7 +1572,7 @@ function LiarRoom(): ReactNode {
                         ]
                           .filter(Boolean)
                           .join(" ")}
-                        disabled={!allVotedLobby}
+                        disabled={snap.phase !== "LOBBY" || !allVotedLobby}
                         onClick={() => void start()}
                       >
                         게임 시작
@@ -1170,6 +1584,34 @@ function LiarRoom(): ReactNode {
                 </div>
               </LiarPlayerArena>
             </section>
+          )}
+
+          {showLobbyLike && !snap.spectator && (
+            <div className="liar-chat-fixed liar-chat-fixed--lobby">
+              <div className="liar-chat-fixed-inner">
+                <input
+                  className="liar-input liar-input--grow"
+                  value={chatDraft}
+                  onChange={(e) => setChatDraft(e.target.value)}
+                  placeholder="채팅"
+                  maxLength={500}
+                  onKeyDown={(e) => {
+                    if (e.key !== "Enter" || e.shiftKey) return;
+                    if (e.nativeEvent.isComposing) return;
+                    e.preventDefault();
+                    e.stopPropagation();
+                    void chat();
+                  }}
+                />
+                <button
+                  type="button"
+                  className="liar-primary liar-lobby-chat-send"
+                  onClick={() => void chat()}
+                >
+                  보내기
+                </button>
+              </div>
+            </div>
           )}
 
           {snap.phase === "DISCUSSION" && host && (
@@ -1189,25 +1631,33 @@ function LiarRoom(): ReactNode {
             </section>
           )}
 
-          {(snap.phase === "SPEAKING" ||
+          {!returnedToLobbyAfterGame &&
+            (snap.phase === "SPEAKING" ||
             snap.phase === "DISCUSSION" ||
             snap.phase === "DECISION_VOTE" ||
             snap.phase === "LIAR_VOTE" ||
             snap.phase === "REVEAL" ||
+            snap.phase === "LIAR_KEYWORD_GUESS" ||
             snap.phase === "ENDED") && (
             <>
               <section className="liar-section liar-section--hints">
-                {snap.you.liarMessage && (
+                {snap.winningSubject ? (
+                  <p className="liar-keyword">
+                    카테고리: <strong>{snap.winningSubject}</strong>
+                    {snap.you.keyword &&
+                    (!snap.you.liar ||
+                      snap.phase === "REVEAL" ||
+                      snap.phase === "ENDED") ? (
+                      <>
+                        {" · "}
+                        키워드: <strong>{snap.you.keyword}</strong>
+                      </>
+                    ) : null}
+                  </p>
+                ) : null}
+                {snap.you.liarMessage ? (
                   <p className="liar-hint liar-hint--liar">{snap.you.liarMessage}</p>
-                )}
-                {snap.you.keyword &&
-                  (!snap.you.liar ||
-                    snap.phase === "REVEAL" ||
-                    snap.phase === "ENDED") && (
-                    <p className="liar-keyword">
-                      키워드: <strong>{snap.you.keyword}</strong>
-                    </p>
-                  )}
+                ) : null}
               </section>
 
               <LiarPlayerArena
@@ -1220,32 +1670,51 @@ function LiarRoom(): ReactNode {
                 }
               >
                 <section className="liar-section liar-section--stage liar-section--stage--arena">
-                  <h3 className="liar-subtitle liar-subtitle--center">
-                    {snap.phase === "SPEAKING" || snap.phase === "DISCUSSION"
-                      ? "발언"
-                      : snap.phase === "DECISION_VOTE"
-                        ? "다음 진행 투표"
-                        : snap.phase === "LIAR_VOTE"
-                          ? "라이어 지명"
-                          : snap.phase === "REVEAL"
-                            ? "결과 공개"
-                            : "게임 종료"}
-                  </h3>
+                  {snap.phase !== "DISCUSSION" && (
+                    <h3 className="liar-subtitle liar-subtitle--center">
+                      {snap.phase === "SPEAKING"
+                        ? "발언"
+                        : snap.phase === "DECISION_VOTE"
+                          ? "다음 진행 투표"
+                          : snap.phase === "LIAR_VOTE"
+                            ? "라이어 지명"
+                            : snap.phase === "REVEAL"
+                              ? "결과 공개"
+                              : snap.phase === "LIAR_KEYWORD_GUESS"
+                                ? "제시어 맞추기"
+                                : "게임 종료"}
+                    </h3>
+                  )}
                   {snap.phase === "SPEAKING" && (
                     <LiarSpeakTurnTimer deadlineMs={snap.speakTurnDeadlineEpochMs} />
                   )}
-                  <ul className="liar-speech-stage">
-                    {snap.speeches.length === 0 ? (
-                      <li className="liar-speech-empty">아직 발언이 없습니다.</li>
-                    ) : (
-                      snap.speeches.map((s) => (
-                        <li key={s.sequence} className="liar-speech-line">
-                          <span className="liar-speech-name">{s.displayName}</span>
-                          <span className="liar-speech-text">{s.text}</span>
-                        </li>
-                      ))
-                    )}
-                  </ul>
+                  {snap.phase === "DISCUSSION" ? (
+                    <div className="liar-discussion-stage" role="status">
+                      <p className="liar-discussion-banner-text">
+                        이제 자유롭게 의견을 나누세요
+                      </p>
+                      <LiarSpeakTurnTimer
+                        deadlineMs={snap.discussionDeadlineEpochMs}
+                        label="토론 남은 시간"
+                      />
+                    </div>
+                  ) : (
+                    <ul className="liar-speech-stage">
+                      {snap.speeches.length === 0 ? (
+                        <li className="liar-speech-empty">아직 발언이 없습니다.</li>
+                      ) : (
+                        (() => {
+                          const s = snap.speeches[snap.speeches.length - 1]!;
+                          return (
+                            <li key={s.sequence} className="liar-speech-line">
+                              <span className="liar-speech-name">{s.displayName}</span>
+                              <span className="liar-speech-text">{s.text}</span>
+                            </li>
+                          );
+                        })()
+                      )}
+                    </ul>
+                  )}
 
                   {snap.phase === "SPEAKING" && snap.you.canSpeak && (
                     <div className="liar-inline liar-inline--stage">
@@ -1329,8 +1798,9 @@ function LiarRoom(): ReactNode {
                   {snap.phase === "LIAR_VOTE" && (
                     <div className="liar-extension-vote">
                       <p className="liar-muted liar-extension-vote-lead">
-                        라이어라고 생각하는 사람 한 명을 지목하세요. (본인 제외, 전원 투표 후
-                        최다 득표자가 지명됩니다)
+                        라이어라고 생각하는 사람을 눌러 고른 뒤, 아래 투표 확정 버튼으로
+                        제출하세요. 확정 전에는 언제든 다른 사람으로 바꿀 수 있어요. (본인
+                        제외, 전원 투표 후 최다 득표자가 지명됩니다)
                       </p>
                       {notLiarVoted.length > 0 ? (
                         <p className="liar-muted liar-extension-pending">
@@ -1348,43 +1818,137 @@ function LiarRoom(): ReactNode {
                         ))}
                       </ul>
                       {!snap.spectator && (
-                        <div className="liar-liar-pick-grid">
-                          {snap.players
-                            .filter((p) => p.playerId !== playerId)
-                            .map((p) => (
+                        <>
+                          <div className="liar-liar-pick-grid">
+                            {snap.players
+                              .filter((p) => p.playerId !== playerId)
+                              .map((p) => {
+                                const submitted = liarVotesMap[playerId];
+                                const isOn =
+                                  submitted != null
+                                    ? submitted === p.playerId
+                                    : liarVotePick === p.playerId;
+                                return (
+                                  <button
+                                    key={p.playerId}
+                                    type="button"
+                                    className={[
+                                      "liar-liar-pick",
+                                      isOn ? "liar-liar-pick--on" : "",
+                                    ]
+                                      .filter(Boolean)
+                                      .join(" ")}
+                                    disabled={extVoteBusy || submitted != null}
+                                    onClick={() => setLiarVotePick(p.playerId)}
+                                  >
+                                    {p.displayName}
+                                  </button>
+                                );
+                              })}
+                          </div>
+                          {liarVotesMap[playerId] == null ? (
+                            <div className="liar-liar-confirm-row">
                               <button
-                                key={p.playerId}
                                 type="button"
-                                className={[
-                                  "liar-liar-pick",
-                                  liarVotesMap[playerId] === p.playerId
-                                    ? "liar-liar-pick--on"
-                                    : "",
-                                ]
-                                  .filter(Boolean)
-                                  .join(" ")}
+                                className="liar-primary liar-liar-confirm-btn"
                                 disabled={
-                                  extVoteBusy || liarVotesMap[playerId] != null
+                                  extVoteBusy ||
+                                  liarVotePick == null ||
+                                  liarVotePick === ""
                                 }
-                                onClick={() => void submitLiarVote(p.playerId)}
+                                onClick={() => {
+                                  if (liarVotePick == null || liarVotePick === "")
+                                    return;
+                                  void submitLiarVote(liarVotePick);
+                                }}
                               >
-                                {p.displayName}
+                                투표 확정
                               </button>
-                            ))}
-                        </div>
+                              {liarVotePick != null && liarVotePick !== "" ? (
+                                <p className="liar-muted liar-liar-confirm-hint">
+                                  지목:{" "}
+                                  <strong>
+                                    {displayNameById(snap.players, liarVotePick)}
+                                  </strong>
+                                </p>
+                              ) : (
+                                <p className="liar-muted liar-liar-confirm-hint">
+                                  사람을 한 명 고른 뒤 확정해 주세요.
+                                </p>
+                              )}
+                            </div>
+                          ) : null}
+                        </>
                       )}
                     </div>
                   )}
 
-                  {(snap.phase === "REVEAL" || snap.phase === "ENDED") && (
+                  {!returnedToLobbyAfterGame &&
+                    (snap.phase === "REVEAL" ||
+                    (snap.phase === "LIAR_KEYWORD_GUESS" && liarMissVoteFlow) ||
+                    (snap.phase === "ENDED" &&
+                      liarMissVoteFlow &&
+                      (snap.liarKeywordGuessWon === true ||
+                        snap.liarKeywordGuessWon === false))) && (
                     <LiarRevealDrama
                       key={`${snap.nominatedPlayerId ?? ""}-${snap.trueLiarPlayerId ?? ""}`}
                       players={snap.players}
                       nominatedPlayerId={snap.nominatedPlayerId}
                       trueLiarPlayerId={snap.trueLiarPlayerId}
                       revealDeadlineMs={snap.revealDeadlineEpochMs}
-                      showCountdown={snap.phase === "REVEAL"}
-                      onGoHome={() => navigate("/liar/home", { replace: true })}
+                      revealPhase={snap.phase === "REVEAL"}
+                      guessPhase={snap.phase === "LIAR_KEYWORD_GUESS"}
+                      endedAfterKeywordGuess={
+                        snap.phase === "ENDED" &&
+                        liarMissVoteFlow &&
+                        (snap.liarKeywordGuessWon === true ||
+                          snap.liarKeywordGuessWon === false)
+                      }
+                      endedGuessWon={
+                        snap.liarKeywordGuessWon === true
+                          ? true
+                          : snap.liarKeywordGuessWon === false
+                            ? false
+                            : null
+                      }
+                      endedKeyword={snap.you.keyword}
+                      showCountdown={
+                        snap.phase === "REVEAL" &&
+                        snap.nominatedPlayerId != null &&
+                        snap.trueLiarPlayerId != null &&
+                        snap.nominatedPlayerId === snap.trueLiarPlayerId
+                      }
+                      spectator={snap.spectator}
+                      youLiar={snap.you.liar}
+                      keywordGuessDraft={keywordGuessDraft}
+                      onKeywordGuessDraftChange={setKeywordGuessDraft}
+                      keywordGuessBusy={keywordGuessBusy}
+                      lobbyReturnBusy={lobbyReturnBusy}
+                      onSubmitKeywordGuess={() => void submitKeywordGuess()}
+                      onBackToLobby={() => void returnToRoomLobby()}
+                      onLeaveToRoomList={() => navigate("/liar/home", { replace: true })}
+                      onRevealMissAnimationComplete={handleRevealMissComplete}
+                    />
+                  )}
+
+                  {!returnedToLobbyAfterGame &&
+                    snap.phase === "ENDED" &&
+                    !(
+                      liarMissVoteFlow &&
+                      (snap.liarKeywordGuessWon === true ||
+                        snap.liarKeywordGuessWon === false)
+                    ) && (
+                    <LiarEndedScreen
+                      players={snap.players}
+                      nominatedPlayerId={snap.nominatedPlayerId}
+                      trueLiarPlayerId={snap.trueLiarPlayerId}
+                      liarKeywordGuessWon={snap.liarKeywordGuessWon}
+                      keyword={snap.you.keyword}
+                      spectator={snap.spectator}
+                      lobbyReturnBusy={lobbyReturnBusy}
+                      onBackToLobby={() => {
+                        void returnToRoomLobby();
+                      }}
                     />
                   )}
                 </section>
@@ -1410,7 +1974,7 @@ function LiarRoom(): ReactNode {
                     {snap.chat.length === 0 ? (
                       <span className="liar-muted">아직 메시지가 없습니다.</span>
                     ) : (
-                      snap.chat.slice(-4).map((row, i) => (
+                      snap.chat.slice(-2).map((row, i) => (
                         <div
                           key={`pv-${row.atEpochMs}-${row.playerId}-${i}`}
                           className="liar-chat-preview-line"
@@ -1440,7 +2004,7 @@ function LiarRoom(): ReactNode {
                   />
                   <button
                     type="button"
-                    className="liar-primary"
+                    className="liar-primary liar-chat-send-btn"
                     onClick={() => void chat()}
                   >
                     보내기

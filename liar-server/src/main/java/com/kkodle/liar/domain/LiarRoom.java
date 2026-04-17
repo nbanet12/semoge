@@ -3,6 +3,7 @@ package com.kkodle.liar.domain;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -38,8 +39,17 @@ public class LiarRoom {
   public final Map<String, String> liarVotes = new ConcurrentHashMap<>();
   /** LIAR_VOTE 종료 후 지명된 사람 */
   public volatile String nominatedPlayerId;
-  /** REVEAL: 이 시각 이후 ENDED로 전환 */
+  /** REVEAL: 이 시각 이후 ENDED 또는 LIAR_KEYWORD_GUESS로 전환 */
   public volatile long revealDeadlineEpochMs;
+  /**
+   * ENDED에서만 의미: 지명 실패 후 제시어 맞추기 결과. null이면 지명 성공 등 일반 종료.
+   */
+  public volatile Boolean liarKeywordGuessWon;
+  /**
+   * 게임 종료(또는 지명 성공 REVEAL 등)에서 로비로 돌아감을 누른 좌석 플레이어. 전원이면 방이
+   * LOBBY로 리셋됨.
+   */
+  public final Set<String> postGameLobbyAck = ConcurrentHashMap.newKeySet();
 
   public LiarRoom(String code, String roomName, String hostPlayerId, SeatPlayer host) {
     this.code = code;

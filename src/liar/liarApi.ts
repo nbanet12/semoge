@@ -192,6 +192,52 @@ export async function liarLiarVote(params: {
   if (!res.ok) throw new Error(await parseErr(res));
 }
 
+export async function liarAdvanceRevealMiss(params: {
+  roomCode: string;
+  playerId: string;
+}): Promise<void> {
+  const base = liarApiBase();
+  const res = await fetch(
+    `${base}/api/liar/rooms/${params.roomCode}/advance-reveal-miss`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ playerId: params.playerId }),
+    },
+  );
+  if (!res.ok) throw new Error(await parseErr(res));
+}
+
+export async function liarGuessKeyword(params: {
+  roomCode: string;
+  playerId: string;
+  guess: string;
+}): Promise<void> {
+  const base = liarApiBase();
+  const res = await fetch(`${base}/api/liar/rooms/${params.roomCode}/guess-keyword`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      playerId: params.playerId,
+      guess: params.guess,
+    }),
+  });
+  if (!res.ok) throw new Error(await parseErr(res));
+}
+
+export async function liarReturnToLobby(params: {
+  roomCode: string;
+  playerId: string;
+}): Promise<void> {
+  const base = liarApiBase();
+  const res = await fetch(`${base}/api/liar/rooms/${params.roomCode}/return-to-lobby`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ playerId: params.playerId }),
+  });
+  if (!res.ok) throw new Error(await parseErr(res));
+}
+
 export function liarSubscribeRoom(
   roomCode: string,
   onTick: (version: string) => void,

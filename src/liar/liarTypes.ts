@@ -5,6 +5,7 @@ export type GamePhase =
   | "DECISION_VOTE"
   | "LIAR_VOTE"
   | "REVEAL"
+  | "LIAR_KEYWORD_GUESS"
   | "ENDED";
 
 export type LiarPlayerRow = {
@@ -35,6 +36,8 @@ export type LiarYouSnapshot = {
   liar: boolean;
   liarMessage: string | null;
   canSpeak: boolean;
+  /** true면 이 클라이언트만 주제 투표 화면(다른 사람은 아직 결과/대기 화면일 수 있음) */
+  returnedToLobbyAfterGame?: boolean;
 };
 
 export type LiarRoomSummary = {
@@ -73,6 +76,8 @@ export type LiarRoomSnapshot = {
   nominatedPlayerId?: string | null;
   trueLiarPlayerId?: string | null;
   revealDeadlineEpochMs?: number | null;
+  /** ENDED: 지명 실패 후 라이어 제시어 맞추기 성공 여부. 지명 성공 종료면 null/undefined */
+  liarKeywordGuessWon?: boolean | null;
   you: LiarYouSnapshot;
 };
 

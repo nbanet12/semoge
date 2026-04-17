@@ -36,8 +36,10 @@ public class LiarRoomService {
   private static final long SPEAK_TURN_MS = 60_000L;
   /** 토론 단계 자동 종료 후 진행 투표로 전환 */
   private static final long DISCUSSION_MS = 180_000L;
-  /** 클라이언트 공개 연출(타이포 등) 여유 */
-  private static final long REVEAL_MS = 60_000L;
+  /** 지명 성공 시 공개 연출 + 여유(클라이언트 타이핑 연출 길이에 맞춤) */
+  private static final long REVEAL_HIT_MS = 14_000L;
+  /** 지명 실패: 클라이언트가 먼저 전환 API를 호출. 미호출 시 이 시간 후 자동 전환(백업) */
+  private static final long REVEAL_MISS_MS = 120_000L;
   private static final String MORE_SPEAK = "MORE_SPEAK";
   private static final String END_GAME = "END_GAME";
 
@@ -123,7 +125,12 @@ public class LiarRoomService {
     String sub = subject.trim();
 
     synchronized (room) {
-      if (room.phase != GamePhase.LOBBY) {
+      boolean earlyPostGameReady =
+          room.postGameLobbyAck.contains(pid)
+              && (room.phase == GamePhase.ENDED
+                  || room.phase == GamePhase.LIAR_KEYWORD_GUESS
+                  || (room.phase == GamePhase.REVEAL && revealNominationHit(room)));
+      if (room.phase != GamePhase.LOBBY && !earlyPostGameReady) {
         throw new ResponseStatusException(HttpStatus.CONFLICT, "not_in_lobby");
       }
       SeatPlayer seat = findSeat(room, pid);
@@ -143,6 +150,7 @@ public class LiarRoomService {
       if (room.phase != GamePhase.LOBBY) {
         throw new ResponseStatusException(HttpStatus.CONFLICT, "already_started");
       }
+      room.postGameLobbyAck.clear();
       if (!room.hostPlayerId.equals(pid)) {
         throw new ResponseStatusException(HttpStatus.FORBIDDEN, "host_only");
       }
@@ -192,6 +200,7 @@ public class LiarRoomService {
       room.nominatedPlayerId = null;
       room.revealDeadlineEpochMs = 0L;
       room.discussionDeadlineEpochMs = 0L;
+      room.liarKeywordGuessWon = null;
       room.phase = GamePhase.SPEAKING;
       room.speakTurnDeadlineEpochMs = System.currentTimeMillis() + SPEAK_TURN_MS;
       touch(room);
@@ -306,8 +315,11 @@ public class LiarRoomService {
             .toList();
     String nominated = tops.get(ThreadLocalRandom.current().nextInt(tops.size()));
     room.nominatedPlayerId = nominated;
+    room.liarKeywordGuessWon = null;
+    boolean hit = nominated.equals(room.liarPlayerId);
+    long revealMs = hit ? REVEAL_HIT_MS : REVEAL_MISS_MS;
+    room.revealDeadlineEpochMs = System.currentTimeMillis() + revealMs;
     room.phase = GamePhase.REVEAL;
-    room.revealDeadlineEpochMs = System.currentTimeMillis() + REVEAL_MS;
     touch(room);
   }
 
@@ -321,9 +333,132 @@ public class LiarRoomService {
     if (System.currentTimeMillis() < room.revealDeadlineEpochMs) {
       return;
     }
-    room.phase = GamePhase.ENDED;
     room.revealDeadlineEpochMs = 0L;
+    boolean hit =
+        room.nominatedPlayerId != null
+            && room.liarPlayerId != null
+            && room.nominatedPlayerId.equals(room.liarPlayerId);
+    if (hit) {
+      room.phase = GamePhase.ENDED;
+    } else {
+      room.phase = GamePhase.LIAR_KEYWORD_GUESS;
+    }
     touch(room);
+  }
+
+  /**
+   * 지명 오답 REVEAL: 연출 종료 직후 클라이언트가 호출해 곧바로 제시어 맞추기 단계로. 이미
+   * LIAR_KEYWORD_GUESS면 무해(idempotent).
+   */
+  public void advanceRevealMissToGuess(String code, String playerId) {
+    LiarRoom room = getRoom(code);
+    String pid = requireNonBlank(playerId, "playerId").trim();
+    synchronized (room) {
+      if (room.phase == GamePhase.LIAR_KEYWORD_GUESS) {
+        touch(room);
+        return;
+      }
+      if (room.phase != GamePhase.REVEAL) {
+        throw new ResponseStatusException(HttpStatus.CONFLICT, "not_reveal_phase");
+      }
+      if (room.nominatedPlayerId == null
+          || room.liarPlayerId == null
+          || room.nominatedPlayerId.equals(room.liarPlayerId)) {
+        throw new ResponseStatusException(HttpStatus.CONFLICT, "not_miss_reveal");
+      }
+      if (!isSeatedOrSpectator(room, pid)) {
+        throw new ResponseStatusException(HttpStatus.FORBIDDEN, "not_in_room");
+      }
+      room.revealDeadlineEpochMs = 0L;
+      room.phase = GamePhase.LIAR_KEYWORD_GUESS;
+      touch(room);
+    }
+  }
+
+  private static boolean isSeatedOrSpectator(LiarRoom room, String pid) {
+    boolean inSeat =
+        room.players.stream().anyMatch(p -> p.playerId().equals(pid));
+    if (inSeat) {
+      return true;
+    }
+    return room.spectators.stream().anyMatch(s -> s.playerId().equals(pid));
+  }
+
+  /** 지명 실패 후: 실제 라이어만 제시어(키워드) 한 번 제출 */
+  public void guessKeyword(String code, String playerId, String guess) {
+    LiarRoom room = getRoom(code);
+    String pid = requireNonBlank(playerId, "playerId").trim();
+    String gRaw = requireNonBlank(guess, "guess").trim();
+    if (gRaw.length() > 80) {
+      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "guess_too_long");
+    }
+    synchronized (room) {
+      if (room.phase != GamePhase.LIAR_KEYWORD_GUESS) {
+        throw new ResponseStatusException(HttpStatus.CONFLICT, "not_keyword_guess_phase");
+      }
+      if (room.liarPlayerId == null || !room.liarPlayerId.equals(pid)) {
+        throw new ResponseStatusException(HttpStatus.FORBIDDEN, "liar_only");
+      }
+      String g = normalizeKeywordGuess(gRaw);
+      String kw = normalizeKeywordGuess(room.secretKeyword != null ? room.secretKeyword : "");
+      boolean won = !kw.isEmpty() && g.equals(kw);
+      room.liarKeywordGuessWon = won;
+      room.phase = GamePhase.ENDED;
+      touch(room);
+    }
+  }
+
+  /** 게임 종료 후 방 로비(주제 선택)로 — 방을 나가지 않고 같은 코드에서 재시작 */
+  public void returnToLobby(String code, String playerId) {
+    LiarRoom room = getRoom(code);
+    String pid = requireNonBlank(playerId, "playerId").trim();
+    synchronized (room) {
+      boolean hitReveal =
+          room.phase == GamePhase.REVEAL && revealNominationHit(room);
+      if (room.phase != GamePhase.ENDED
+          && room.phase != GamePhase.LIAR_KEYWORD_GUESS
+          && !hitReveal) {
+        throw new ResponseStatusException(HttpStatus.CONFLICT, "cannot_return_to_lobby");
+      }
+      SeatPlayer seat = findSeat(room, pid);
+      if (seat == null) {
+        throw new ResponseStatusException(HttpStatus.FORBIDDEN, "players_only");
+      }
+      room.postGameLobbyAck.add(pid);
+      room.readySubjects.remove(pid);
+      if (room.postGameLobbyAck.size() >= room.players.size()) {
+        room.postGameLobbyAck.clear();
+        resetRoomToLobby(room);
+      }
+      touch(room);
+    }
+  }
+
+  private static void resetRoomToLobby(LiarRoom room) {
+    room.postGameLobbyAck.clear();
+    room.phase = GamePhase.LOBBY;
+    room.winningSubject = null;
+    room.secretKeyword = null;
+    room.liarPlayerId = null;
+    room.speakOrder.clear();
+    room.currentSpeakIndex.set(0);
+    room.speeches.clear();
+    room.chatLines.clear();
+    room.decisionVotes.clear();
+    room.liarVotes.clear();
+    room.readySubjects.clear();
+    room.nominatedPlayerId = null;
+    room.revealDeadlineEpochMs = 0L;
+    room.discussionDeadlineEpochMs = 0L;
+    room.speakTurnDeadlineEpochMs = 0L;
+    room.liarKeywordGuessWon = null;
+  }
+
+  private static String normalizeKeywordGuess(String s) {
+    if (s == null) {
+      return "";
+    }
+    return s.trim().replaceAll("\\s+", " ");
   }
 
   public void speak(String code, String playerId, String text) {
@@ -428,7 +563,14 @@ public class LiarRoomService {
     }
 
     synchronized (room) {
-      if (room.phase != GamePhase.DISCUSSION) {
+      boolean lobbyAckChat =
+          room.postGameLobbyAck.contains(pid)
+              && (room.phase == GamePhase.ENDED
+                  || room.phase == GamePhase.LIAR_KEYWORD_GUESS
+                  || (room.phase == GamePhase.REVEAL && revealNominationHit(room)));
+      if (room.phase != GamePhase.DISCUSSION
+          && room.phase != GamePhase.LOBBY
+          && !lobbyAckChat) {
         throw new ResponseStatusException(HttpStatus.CONFLICT, "not_discussion");
       }
       SeatPlayer seat = findSeat(room, pid);
@@ -515,6 +657,7 @@ public class LiarRoomService {
       Map<String, String> liarVotesOut = new HashMap<>();
       if (room.phase == GamePhase.LIAR_VOTE
           || room.phase == GamePhase.REVEAL
+          || room.phase == GamePhase.LIAR_KEYWORD_GUESS
           || room.phase == GamePhase.ENDED) {
         liarVotesOut.putAll(room.liarVotes);
       }
@@ -522,13 +665,18 @@ public class LiarRoomService {
       String nominated = null;
       String trueLiar = null;
       Long revealDl = null;
-      if (room.phase == GamePhase.REVEAL || room.phase == GamePhase.ENDED) {
+      if (room.phase == GamePhase.REVEAL
+          || room.phase == GamePhase.LIAR_KEYWORD_GUESS
+          || room.phase == GamePhase.ENDED) {
         nominated = room.nominatedPlayerId;
         trueLiar = room.liarPlayerId;
       }
       if (room.phase == GamePhase.REVEAL && room.revealDeadlineEpochMs > 0) {
         revealDl = room.revealDeadlineEpochMs;
       }
+
+      Boolean liarKeywordGuessWonOut =
+          room.phase == GamePhase.ENDED ? room.liarKeywordGuessWon : null;
 
       YouSnapshot you = buildYou(room, pid, spectator, inSeat, currentSpeaker);
       return new RoomSnapshotResponse(
@@ -553,8 +701,33 @@ public class LiarRoomService {
           nominated,
           trueLiar,
           revealDl,
+          liarKeywordGuessWonOut,
           you);
     }
+  }
+
+  private static boolean revealNominationHit(LiarRoom room) {
+    return room.nominatedPlayerId != null
+        && room.liarPlayerId != null
+        && room.nominatedPlayerId.equals(room.liarPlayerId);
+  }
+
+  private static YouSnapshot youSnapshot(
+      LiarRoom room,
+      String pid,
+      String selected,
+      String keyword,
+      boolean liar,
+      String liarMessage,
+      boolean canSpeak) {
+    return new YouSnapshot(
+        pid,
+        selected,
+        keyword,
+        liar,
+        liarMessage,
+        canSpeak,
+        room.postGameLobbyAck.contains(pid));
   }
 
   private YouSnapshot buildYou(
@@ -564,15 +737,21 @@ public class LiarRoomService {
       boolean inSeat,
       String currentSpeaker) {
     if (pid.isEmpty()) {
-      return new YouSnapshot("", null, null, false, null, false);
+      return new YouSnapshot("", null, null, false, null, false, false);
     }
     String selected = room.readySubjects.get(pid);
+    if (inSeat && !spectator && room.postGameLobbyAck.contains(pid)) {
+      return youSnapshot(room, pid, selected, null, false, null, false);
+    }
     if (spectator || !inSeat) {
       if (room.phase == GamePhase.REVEAL || room.phase == GamePhase.ENDED) {
         String kw = room.secretKeyword;
-        return new YouSnapshot(pid, selected, kw, false, null, false);
+        return youSnapshot(room, pid, selected, kw, false, null, false);
       }
-      return new YouSnapshot(pid, selected, null, false, null, false);
+      if (room.phase == GamePhase.LIAR_KEYWORD_GUESS) {
+        return youSnapshot(room, pid, selected, null, false, null, false);
+      }
+      return youSnapshot(room, pid, selected, null, false, null, false);
     }
     boolean liar = room.liarPlayerId != null && room.liarPlayerId.equals(pid);
     String keyword = null;
@@ -583,6 +762,14 @@ public class LiarRoomService {
       canSpeak = Objects.equals(currentSpeaker, pid);
     }
 
+    if (room.phase == GamePhase.LIAR_KEYWORD_GUESS) {
+      if (liar) {
+        liarMessage =
+            "제시어(키워드)를 입력하고 제출하세요. 한 번만 제출할 수 있습니다.";
+      }
+      return youSnapshot(room, pid, selected, null, liar, liarMessage, false);
+    }
+
     if (room.phase == GamePhase.REVEAL || room.phase == GamePhase.ENDED) {
       if (room.secretKeyword != null) {
         keyword = room.secretKeyword;
@@ -590,7 +777,7 @@ public class LiarRoomService {
       if (liar) {
         liarMessage = LIAR_WAS;
       }
-      return new YouSnapshot(pid, selected, keyword, liar, liarMessage, canSpeak);
+      return youSnapshot(room, pid, selected, keyword, liar, liarMessage, canSpeak);
     }
 
     if (room.phase == GamePhase.SPEAKING
@@ -606,7 +793,7 @@ public class LiarRoomService {
       }
     }
 
-    return new YouSnapshot(pid, selected, keyword, liar, liarMessage, canSpeak);
+    return youSnapshot(room, pid, selected, keyword, liar, liarMessage, canSpeak);
   }
 
   private SeatPlayer findSeat(LiarRoom room, String playerId) {

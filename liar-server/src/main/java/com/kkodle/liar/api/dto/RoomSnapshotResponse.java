@@ -35,6 +35,8 @@ public record RoomSnapshotResponse(
     String trueLiarPlayerId,
     /** REVEAL: 공개 단계 종료 시각(epoch ms) */
     Long revealDeadlineEpochMs,
+    /** ENDED: 지명 실패 후 라이어 제시어 맞추기 성공 여부. 지명 성공 종료면 null */
+    Boolean liarKeywordGuessWon,
     YouSnapshot you) {
 
   public record PlayerRow(
@@ -56,5 +58,7 @@ public record RoomSnapshotResponse(
       String keyword,
       boolean liar,
       String liarMessage,
-      boolean canSpeak) {}
+      boolean canSpeak,
+      /** true면 이 클라이언트만 주제 투표(로비) 화면을 보는 중(방 단계는 아직 종료 등일 수 있음) */
+      boolean returnedToLobbyAfterGame) {}
 }

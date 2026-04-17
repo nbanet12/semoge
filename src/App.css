@@ -6,12 +6,18 @@
   box-sizing: border-box;
 }
 
-/* 라이어 탭: 화면 너비 최대 활용(모바일·노치 대응) */
+/* 라이어 탭: 모바일·노치는 전체 너비, 넓은 화면(700px↑)에서만 최대 너비 */
 .app--liar-wide {
   max-width: 100%;
   width: 100%;
   padding-left: max(0.75rem, env(safe-area-inset-left));
   padding-right: max(0.75rem, env(safe-area-inset-right));
+}
+
+@media (min-width: 700px) {
+  .app--liar-wide {
+    max-width: 28rem;
+  }
 }
 
 .app-top-tabs {

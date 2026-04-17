@@ -75,6 +75,19 @@
   font-weight: 700;
 }
 
+.liar-discussion-stage {
+  padding: 0.75rem 1.15rem;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.96);
+  border: 1px solid #e9ecef;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.08);
+  text-align: center;
+}
+
+.liar-discussion-stage .liar-speak-timer {
+  margin: 0;
+}
+
 .liar-discussion-banner .liar-speak-timer {
   margin: 0;
   font-size: 0.84rem;
@@ -219,6 +232,16 @@
   letter-spacing: 0.06em;
 }
 
+.liar-lobby-wait-all {
+  margin: 0 0 0.75rem;
+  padding: 0.55rem 0.75rem;
+  border-radius: 10px;
+  background: #f8f9fa;
+  border: 1px solid #e9ecef;
+  font-size: 0.88rem;
+  line-height: 1.45;
+}
+
 .liar-phase {
   margin: 0 0 0.75rem;
   font-size: 0.9rem;
@@ -298,6 +321,10 @@
   padding-bottom: 2.5rem;
   /* 세로 스크롤 유무로 가로폭이 달라지지 않게(주제 카드 그리드 열 수 고정에 도움) */
   scrollbar-gutter: stable;
+}
+
+.liar--room:has(.liar-chat-fixed--lobby) {
+  padding-bottom: 4.5rem;
 }
 
 .liar--room-discussion {
@@ -690,9 +717,10 @@
 .liar-room-head-text {
   display: flex;
   flex-direction: column;
-  align-items: flex-end;
-  text-align: right;
+  align-items: flex-start;
+  text-align: left;
   gap: 0.15rem;
+  min-width: 0;
 }
 
 .liar-room-title {
@@ -814,6 +842,15 @@
   margin: 0 0 0.65rem;
   text-align: center;
   font-size: 0.85rem;
+}
+
+.liar-lobby-chat-send {
+  padding: 0.4rem 0.55rem;
+  font-size: 0.78rem;
+  line-height: 1;
+  border-radius: 10px;
+  width: 4rem;
+  flex: 0 0 auto;
 }
 
 .liar-subject-grid {
@@ -952,6 +989,11 @@
   gap: 0.35rem;
 }
 
+.liar-chat-fixed--lobby {
+  /* 로비에서는 바닥에서 살짝 띄워 시인성 확보 */
+  bottom: 0.75rem;
+}
+
 .liar-chat-preview {
   width: 100%;
   border-radius: 10px;
@@ -972,12 +1014,13 @@
 }
 
 .liar-chat-preview-inner {
-  min-height: calc(1.35em * 4);
-  max-height: calc(1.35em * 4);
+  min-height: calc(1.35em * 2);
+  max-height: calc(1.35em * 2);
   overflow: hidden;
   display: flex;
   flex-direction: column;
   gap: 0.12rem;
+  justify-content: flex-end;
 }
 
 .liar-chat-preview-line {
@@ -998,7 +1041,7 @@
 
 .liar-chat-preview-hint {
   display: block;
-  margin-top: 0.25rem;
+  margin-top: 0.15rem;
   font-size: 0.68rem;
   font-weight: 600;
   color: #868e96;
@@ -1009,6 +1052,15 @@
   display: flex;
   gap: 0.45rem;
   align-items: stretch;
+}
+
+.liar-chat-send-btn {
+  padding: 0.4rem 0.55rem;
+  font-size: 0.78rem;
+  line-height: 1;
+  border-radius: 10px;
+  width: 4rem;
+  flex: 0 0 auto;
 }
 
 .liar-chat-overlay {
@@ -1212,6 +1264,25 @@
   color: #d9480f;
 }
 
+.liar-liar-confirm-row {
+  margin-top: 0.75rem;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0.35rem;
+  width: 100%;
+}
+
+.liar-liar-confirm-btn {
+  width: 100%;
+}
+
+.liar-liar-confirm-hint {
+  margin: 0;
+  font-size: 0.8rem;
+  text-align: center;
+}
+
 .liar-reveal-panel {
   margin-top: 0.35rem;
   padding: 0.65rem 0.5rem;
@@ -1394,4 +1465,145 @@
   margin: 0.45rem 0 0;
   font-size: 0.78rem;
   color: #868e96;
+}
+
+.liar-ended-screen {
+  text-align: center;
+  padding: 0.75rem 0 0.5rem;
+}
+
+.liar-ended-screen-title {
+  margin: 0 0 0.5rem;
+  font-size: 1.1rem;
+  font-weight: 800;
+  color: #212529;
+}
+
+.liar-ended-screen-detail {
+  margin: 0 0 1rem;
+  font-size: 0.95rem;
+  color: #495057;
+  line-height: 1.45;
+}
+
+.liar-ended-screen-btn {
+  margin-top: 0.35rem;
+}
+
+.liar-ended-screen-spec {
+  margin: 0.5rem 0 0;
+  font-size: 0.88rem;
+}
+
+.liar-keyword-guess {
+  padding: 0.5rem 0 0.25rem;
+  text-align: center;
+}
+
+.liar-keyword-guess-lead {
+  margin: 0 0 0.65rem;
+}
+
+.liar-keyword-guess-wait {
+  margin: 0.35rem 0 0;
+  font-size: 1rem;
+  font-weight: 700;
+  color: #495057;
+}
+
+.liar-reveal-drama-stage--behind-black {
+  opacity: 0.12;
+  pointer-events: none;
+}
+
+.liar-reveal-black-inner--guess {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1rem;
+  max-width: 22rem;
+  margin: 0 auto;
+}
+
+.liar-reveal-black-wait {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 700;
+  color: rgba(255, 255, 255, 0.92);
+  text-align: center;
+  line-height: 1.45;
+}
+
+.liar-reveal-black-wait--liar {
+  font-size: 1.02rem;
+}
+
+.liar-reveal-black-guess-liar {
+  width: 100%;
+}
+
+.liar-reveal-black-guess-row {
+  display: flex;
+  gap: 0.5rem;
+  width: 100%;
+  align-items: stretch;
+}
+
+.liar-reveal-black-input {
+  flex: 1;
+  min-width: 0;
+  padding: 0.65rem 0.75rem;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  background: rgba(255, 255, 255, 0.12);
+  color: #fff;
+  font-size: 1rem;
+}
+
+.liar-reveal-black-input::placeholder {
+  color: rgba(255, 255, 255, 0.45);
+}
+
+.liar-reveal-black-submit {
+  flex-shrink: 0;
+  padding: 0.65rem 1rem;
+  border-radius: 10px;
+  border: none;
+  font-weight: 800;
+  cursor: pointer;
+  background: #fff;
+  color: #212529;
+}
+
+.liar-reveal-black-submit:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.liar-reveal-black-guess-actions {
+  margin-top: 0.25rem;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.liar-reveal-black-wait--keyword {
+  font-size: 1.05rem;
+  font-weight: 800;
+}
+
+.liar-reveal-black-wait--muted {
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.65);
+}
+
+.liar-reveal-black-ended-hint {
+  margin: 0;
+  max-width: 20rem;
+  font-size: 0.78rem;
+  color: rgba(255, 255, 255, 0.55);
+  text-align: center;
+  line-height: 1.35;
 }
