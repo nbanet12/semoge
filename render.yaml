@@ -1,0 +1,50 @@
+# Render Blueprint (Infrastructure as Code)
+# https://render.com/docs/blueprint-spec
+#
+# 배포: Render Dashboard → New → Blueprint → GitHub/GitLab 저장소 연결
+# 이 파일은 저장소 루트의 render.yaml 을 자동 인식합니다.
+
+services:
+  # Spring Boot — 라이어 게임 API
+  - type: web
+    name: kkodle-liar
+    runtime: docker
+    dockerfilePath: ./liar-server/Dockerfile
+    dockerContext: ./liar-server
+    plan: starter
+    healthCheckPath: /api/liar/subjects
+    envVars:
+      # 비우면 전 출처 허용. 배포 후 프런트 URL을 넣는 것을 권장합니다.
+      # 예: https://kkodle-web.onrender.com,https://semoge.com
+      - key: CORS_ALLOWED_ORIGINS
+        sync: false
+
+  # Node — Vite 빌드 정적 파일 + relay-rankings API (server.mjs)
+  - type: web
+    name: kkodle-web
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    plan: starter
+    healthCheckPath: /
+    # 영속 디스크: Starter 이상 유료 Web Service 에서만 사용 가능 (무료 플랜이면 disk 블록 삭제)
+    disk:
+      name: relay-rankings
+      mountPath: /data
+      sizeGB: 1
+    envVars:
+      - key: RELAY_RANKINGS_FILE
+        value: /data/relay-rankings.json
+      # Docker 빌드 시 ARG 이름과 일치하면 Render가 빌드 타임에 주입합니다.
+      - key: VITE_LIAR_API_URL
+        fromService:
+          name: kkodle-liar
+          type: web
+          envVarKey: RENDER_EXTERNAL_URL
+      - key: VITE_SUPABASE_URL
+        sync: false
+      - key: VITE_SUPABASE_ANON_KEY
+        sync: false
+      # 비우면 같은 출처의 /api/relay-rankings 사용 (권장)
+      - key: VITE_RELAY_RANKINGS_API
+        sync: false
